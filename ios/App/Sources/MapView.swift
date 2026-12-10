@@ -444,11 +444,27 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
         }
         let frame = visibleFrame(scene, map)
         overviewFrame = frame
-        let padding = Self.leaveRoom(
-            UIEdgeInsets(top: frame.top + 36, left: frame.left + 36, bottom: frame.bottom + 36, right: frame.right + 36),
-            in: map.bounds.size
+
+        // MapKit already fits inside its layout margins, which carry the
+        // safe area and the dashboard, and adds this padding on top. So pad
+        // only for what the margins miss, such as a sheet, plus breathing room.
+        let guide = map.layoutMarginsGuide.layoutFrame
+        let margins = UIEdgeInsets(
+            top: guide.minY,
+            left: guide.minX,
+            bottom: map.bounds.height - guide.maxY,
+            right: map.bounds.width - guide.maxX
         )
-        DebugLog.write("overview bounds=\(map.bounds.size) safe=\(map.safeAreaInsets) insets=\(scene.topInset),\(scene.bottomInset) padding=\(padding)")
+        let padding = Self.leaveRoom(
+            UIEdgeInsets(
+                top: max(frame.top - margins.top, 0) + 36,
+                left: max(frame.left - margins.left, 0) + 28,
+                bottom: max(frame.bottom - margins.bottom, 0) + 36,
+                right: max(frame.right - margins.right, 0) + 28
+            ),
+            in: guide.size
+        )
+        DebugLog.write("overview bounds=\(map.bounds.size) margins=\(margins) frame=\(frame) padding=\(padding)")
         map.setVisibleMapRect(rect, edgePadding: padding, animated: true)
     }
 
