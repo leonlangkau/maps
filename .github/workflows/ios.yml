@@ -1,0 +1,142 @@
+name: iOS
+
+# Compiles the iPhone app and runs the RadarKit engine tests on a real Mac,
+# because nothing else in this repository can: it is written on Linux.
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios.yml', 'shared/**']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/ios.yml', 'shared/**']
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  radarkit:
+    name: RadarKit tests
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Toolchain
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcodebuild -version
+          swift --version
+      - name: swift test
+        working-directory: ios/RadarKit
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/radarkit.log" | xcbeautify --renderer github-actions
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radarkit-log
+          path: ${{ runner.temp }}/radarkit.log
+          if-no-files-found: ignore
+
+  app:
+    name: Build app
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Tools
+        run: |
+          brew install xcodegen
+          command -v xcbeautify || brew install xcbeautify
+          xcodebuild -version
+      - name: Pick a simulator
+        id: sim
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          devices = json.load(sys.stdin)["devices"]
+          def version(runtime):
+              return [int(n) for n in re.findall(r"\d+", runtime.split("iOS")[-1])]
+          for runtime in sorted((r for r in devices if "iOS" in r), key=version, reverse=True):
+              phones = [d for d in devices[runtime] if d["name"].startswith("iPhone")]
+              phones.sort(key=lambda d: ("Pro" not in d["name"] or "Max" in d["name"], d["name"]))
+              if phones:
+                  print(phones[0]["udid"])
+                  break
+          ')
+          echo "Simulator: $udid"
+          xcrun simctl list devices | grep "$udid"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: Generate project
+        working-directory: ios/App
+        run: xcodegen generate
+      - name: Build for the simulator
+        working-directory: ios/App
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project RadarAU.xcodeproj \
+            -scheme RadarAU \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$RUNNER_TEMP/build.log" | xcbeautify --renderer github-actions
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+      # Launches the app in the simulator on each main screen, using the
+      # built-in demo drive, and prints small JPEGs into the log so the
+      # screens can be looked at without downloading anything.
+      - name: Screenshots
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          app="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/RadarAU.app"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$app"
+          xcrun simctl privacy "$UDID" grant location au.radar.app || true
+          xcrun simctl location "$UDID" set -37.8183,144.9671 || true
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+          shoot() {
+            name=$1
+            shift
+            xcrun simctl terminate "$UDID" au.radar.app 2>/dev/null || true
+            xcrun simctl launch --stderr="$RUNNER_TEMP/$name.log" "$UDID" au.radar.app "$@"
+            sleep 30
+            xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/$name.png"
+            sips -Z 1200 -s format jpeg -s formatOptions 60 "$RUNNER_TEMP/$name.png" --out "$RUNNER_TEMP/$name.jpg" >/dev/null
+            echo "=== SHOT $name BEGIN"
+            base64 -b 120 -i "$RUNNER_TEMP/$name.jpg"
+            echo "=== SHOT $name END"
+            echo "=== LOG $name"
+            tail -40 "$RUNNER_TEMP/$name.log" 2>/dev/null || true
+          }
+          # The first launch after a fresh boot can take longer than the
+          # wait, so warm the app up once. -demo never marks onboarding done.
+          xcrun simctl launch "$UDID" au.radar.app -demo -demoStage settings
+          sleep 25
+          shoot onboarding
+          shoot navigate -demo -demoStage navigate
+          shoot preview -demo -demoStage preview
+          shoot search -demo -demoStage search
+          shoot fuel -demo -demoStage fuel
+          shoot settings -demo -demoStage settings
+          echo "=== Crash reports"
+          ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i radar | head -5 || true
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/*RadarAU* 2>/dev/null | head -2); do head -120 "$f"; done

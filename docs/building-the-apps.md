@@ -1,12 +1,12 @@
 # Building the apps
 
-Neither app has ever been compiled. They were written in a Linux container with
-no Xcode and no Android SDK, so the first build of each will almost certainly
-turn up small things — a missing import, an API that moved between library
-versions. The parts that were testable have been tested: the Worker (67 tests)
-and the Kotlin alert, route, speed and API engines (81 tests).
+The iPhone app is compiled and its engine tests run on a Mac in CI on every
+push. The Android app has not been compiled yet: it was written in a Linux
+container with no Android SDK, so its first build may turn up small things,
+such as a missing import or an API that moved between library versions. Its
+Kotlin engines have tests that run without a device.
 
-Both apps need the backend running first. See
+Cameras, live hazards, reports and fuel prices need the backend. See
 [cloudflare-setup.md](cloudflare-setup.md).
 
 ## Android
@@ -43,16 +43,22 @@ in a plain JVM module.
 
 ## iOS — step by step
 
-**Needs:** a Mac, Xcode, an Apple ID, an iPhone on iOS 16 or later, and a cable
-for the first connection. The simulator has no real GPS, so a phone is the only
-way to test what this app actually does.
+The iPhone app is SwiftUI on Apple Maps (MapKit): map, search, live traffic
+and turn-by-turn directions are Apple's, and cameras, hazards, reports and
+fuel prices come from the Radar AU Worker. It needs iOS 17 or later. Every push
+to `ios/` is compiled on a Mac in GitHub Actions (`.github/workflows/ios.yml`),
+which also runs the RadarKit tests and takes simulator screenshots of the main
+screens.
+
+**Needs:** a Mac, Xcode, an Apple ID, an iPhone on iOS 17 or later, and a cable
+for the first connection.
 
 ### 1. Install the tools
 
 - **Xcode**, from the Mac App Store. It is free and large (allow half an hour).
   Open it once, accept the licence, and let it install the iOS platform when it
-  asks. Xcode 26 gives you real Liquid Glass; anything from Xcode 15 builds the
-  app and falls back to the frosted material.
+  asks. Xcode 26 gives you real Liquid Glass; Xcode 15 or 16 builds the app
+  and falls back to a frosted material.
 - **Homebrew**, if you do not have it: the one-line installer at
   <https://brew.sh>.
 - **XcodeGen**: `brew install xcodegen`. The Xcode project is generated from
@@ -63,37 +69,33 @@ way to test what this app actually does.
 
     git clone https://github.com/leonlangkau/maps.git
     cd maps
-    git checkout claude/mobile-app-maps-traffic-4zln20
 
 ### 3. Run the engine tests first
 
     cd ios/RadarKit
     swift test
 
-This runs the alert engine, the route tracker and the speed filter against the
-same fixtures the Kotlin side passes — without touching Xcode or a phone. If
-this fails, the failure is in logic that needs fixing before it is worth
-building the app around it; paste the output back and it is usually a one-line
-mirror-translation slip.
+This runs the alert engine, the route tracker, the turn-by-turn guidance and
+the fuel helpers without touching Xcode or a phone.
 
-### 4. Tell it where the backend is (optional for the first run)
+### 4. Tell it where the backend is (optional)
 
     cd ../App
     cp Local.xcconfig.example Local.xcconfig
 
 Edit `Local.xcconfig` with your Worker URL and the `APP_TOKEN` you set in
-Cloudflare. It is gitignored. Skip this entirely for a first run: without a
-backend the map is blank and there are no real cameras, but GPS, the
-speedometer, settings and the test-camera button all work, and that is enough
-to prove the app runs on your phone.
+Cloudflare. It is gitignored, and `Config.xcconfig` picks it up when it is
+there. You can also skip this and type the address and token into the app
+later: **Settings → Data → Radar AU server**.
+
+Without a server the app still does a lot: the map, search, routes, live
+traffic, spoken directions, the speedometer and the test camera all work.
+Cameras, live hazards, reports and fuel prices wait for the server.
 
 ### 5. Generate and open the project
 
     xcodegen generate
     open RadarAU.xcodeproj
-
-Xcode will resolve the MapLibre package on first open. It is a large binary;
-give it a minute and watch the progress bar at the top.
 
 ### 6. Sign it
 
@@ -105,7 +107,7 @@ Free Apple ID is enough for your own phone.
 3. Tick **Automatically manage signing** and choose your name under **Team**
    (it will say "Personal Team").
 4. If Xcode complains the bundle identifier is taken, change it to something
-   unique — `au.radar.app.yourname` — in the same pane.
+   unique, such as `au.radar.app.yourname`, in the same pane.
 
 A free Personal Team has two limits worth knowing: the app stops launching
 after **seven days** and has to be re-run from Xcode, and you can have at most
@@ -119,45 +121,37 @@ restart it when asked. Plug it into the Mac and tap **Trust** on the phone.
 
 ### 8. Run it
 
-In Xcode's toolbar, click the device picker (it says "Any iOS Device" or a
-simulator name) and choose your iPhone. Press **⌘R**.
+In Xcode's toolbar, click the device picker and choose your iPhone. Press
+**⌘R**. The phone will refuse to open it once: **Settings → General → VPN &
+Device Management → your Apple ID → Trust**. Then launch Radar AU and allow
+location **While Using the App**. That is enough for warnings with the screen
+off and under Waze: the app keeps a background location session while it runs,
+shown by the blue location pill.
 
-The first build is slow. **Expect red errors** — this code has never been
-compiled, because there is no Xcode where it was written. Each one is almost
-certainly a moved MapLibre API name, a missing `import`, or a Swift
-strictness complaint. Copy the error text and paste it back; they are
-one-line fixes, and there will be a handful rather than dozens.
+### 9. Try it without driving
 
-When it builds, the phone will refuse to open it once: **Settings → General →
-VPN & Device Management → your Apple ID → Trust**. Then launch Radar AU from
-the home screen and grant location access when asked. Choose **Always** if
-offered — it is what keeps warnings coming with the screen off.
+**Settings → Try it out → Simulate a drive to the airport** drives a pretend
+car from the middle of Melbourne to the airport along a real Apple Maps route,
+with a camera, a police report and roadworks on the way. You get the spoken
+directions, the warnings, the banner and the flash, all from the real code.
+With a route on screen, the same button drives that route instead.
 
-### 9. Test a real warning with no backend
+**Place a test camera 600 m ahead** does what it says, for a real drive.
 
-Open the settings sheet (gear button), tap **Plant a test camera 600 m ahead**,
-and drive towards it — or walk, though the warning range scales with speed so
-on foot it will fire late. You should get the spoken warning, the banner, and
-the speed dial responding. If you hear it, the whole chain works: GPS, the
-engine, the voice, the audio session. Everything after that is data.
-
-### 10. Then connect the backend
-
-Fill in `Local.xcconfig`, `xcodegen generate` again, rebuild. Now the map has
-tiles, the camera bundle downloads, and hazards appear. Check the settings
-sheet: "Cameras stored" should be non-zero and "Live hazards" should say
-Connected.
+The simulator can do the same from the command line: launch with `-demo` and
+`-demoStage navigate|preview|fuel|search|settings` to open straight onto that
+screen. CI uses this for its screenshots.
 
 ### Things to expect
 
 - The location purpose strings in `project.yml` say plainly what location is
-  for. Keep them that way — vague purpose strings get apps rejected, and these
-  are accurate.
-- Background location needs the `location` background mode, which is already
-  in `project.yml`. Apple asks what it is for at review time; "warning drivers
-  about hazards ahead while the screen is off" is a legitimate answer.
+  for. Keep them that way; vague purpose strings get apps rejected.
+- Background location and spoken warnings need the `location` and `audio`
+  background modes, which are already in `project.yml`. Apple asks what they
+  are for at review time; "warning drivers about hazards ahead while the screen
+  is off" is a legitimate answer.
 - CarPlay is not built, and cannot be until Apple grants the navigation
-  entitlement — see below.
+  entitlement. See below.
 
 ## Getting it onto other phones
 
