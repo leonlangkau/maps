@@ -103,6 +103,8 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
     /// around it change size.
     private var overviewActive = false
     private var overviewFrame: UIEdgeInsets = .zero
+    private var overviewTask: Task<Void, Never>?
+    private var latestScene: MapScene?
     private var cameraLayoutKey = ""
 
     func attach(to map: MKMapView) {
@@ -164,6 +166,7 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
     // MARK: - Applying the scene
 
     func apply(_ scene: MapScene, to map: MKMapView) {
+        latestScene = scene
         map.layoutMargins = UIEdgeInsets(top: scene.topInset, left: 8, bottom: scene.bottomInset, right: 8)
         applyConfiguration(scene, map)
         applyCameras(scene, map)
@@ -308,18 +311,25 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
         followsCar = scene.followsCar
         navigating = scene.navigating
         drivingView3D = scene.drivingView3D
-        if followsCar { overviewActive = false }
+        if followsCar {
+            overviewActive = false
+            overviewTask?.cancel()
+        }
 
         if scene.overviewRequest != overviewRequest {
             overviewRequest = scene.overviewRequest
-            showOverview(scene, map)
+            overviewActive = true
+            overviewFrame = visibleFrame(scene, map)
+            scheduleOverview(map)
             return
         }
         if overviewActive, !followsCar {
-            // Panels grew or shrank under the framed route: frame it again.
+            // The panels round the route are still settling, or changed
+            // size: frame the route once they stop.
             let frame = visibleFrame(scene, map)
             if abs(frame.top - overviewFrame.top) > 12 || abs(frame.bottom - overviewFrame.bottom) > 12 {
-                showOverview(scene, map)
+                overviewFrame = frame
+                scheduleOverview(map)
             }
             return
         }
@@ -345,6 +355,9 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
         placedInitially = true
 
         let camera = followCamera(for: fix, scene: scene, map: map)
+        if relaid {
+            DebugLog.write("follow bounds=\(map.bounds.size) safe=\(map.safeAreaInsets) frame=\(visibleFrame(scene, map)) distance=\(Int(camera.centerCoordinateDistance)) pitch=\(camera.pitch)")
+        }
         if duration == 0 {
             map.camera = camera
         } else {
@@ -399,6 +412,19 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
         )
     }
 
+    /// Frames the route a moment from now, once a panel that is appearing
+    /// has its final size, so the map moves once rather than twice.
+    private func scheduleOverview(_ map: MKMapView) {
+        overviewTask?.cancel()
+        overviewTask = Task { @MainActor [weak self, weak map] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self, let map, self.overviewActive, !self.followsCar,
+                  let scene = self.latestScene
+            else { return }
+            self.showOverview(scene, map)
+        }
+    }
+
     /// The whole trip on screen, flat and north up.
     private func showOverview(_ scene: MapScene, _ map: MKMapView) {
         var rect = map.overlays.reduce(MKMapRect.null) { $0.union($1.boundingMapRect) }
@@ -411,21 +437,37 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
         }
         guard !rect.isNull else { return }
 
-        if let flat = map.camera.copy() as? MKMapCamera {
+        if map.camera.pitch != 0 || map.camera.heading != 0, let flat = map.camera.copy() as? MKMapCamera {
             flat.pitch = 0
             flat.heading = 0
             map.camera = flat
         }
         let frame = visibleFrame(scene, map)
-        overviewActive = true
         overviewFrame = frame
-        let padding = UIEdgeInsets(
-            top: frame.top + 36,
-            left: frame.left + 36,
-            bottom: frame.bottom + 36,
-            right: frame.right + 36
+        let padding = Self.leaveRoom(
+            UIEdgeInsets(top: frame.top + 36, left: frame.left + 36, bottom: frame.bottom + 36, right: frame.right + 36),
+            in: map.bounds.size
         )
+        DebugLog.write("overview bounds=\(map.bounds.size) safe=\(map.safeAreaInsets) insets=\(scene.topInset),\(scene.bottomInset) padding=\(padding)")
         map.setVisibleMapRect(rect, edgePadding: padding, animated: true)
+    }
+
+    /// Shrinks padding that would leave too little map to fit a route into.
+    static func leaveRoom(_ insets: UIEdgeInsets, in size: CGSize, minimum: CGFloat = 140) -> UIEdgeInsets {
+        var out = insets
+        let vertical = insets.top + insets.bottom
+        if size.height > 0, vertical > size.height - minimum {
+            let scale = max(size.height - minimum, 0) / vertical
+            out.top *= scale
+            out.bottom *= scale
+        }
+        let horizontal = insets.left + insets.right
+        if size.width > 0, horizontal > size.width - minimum {
+            let scale = max(size.width - minimum, 0) / horizontal
+            out.left *= scale
+            out.right *= scale
+        }
+        return out
     }
 
     private static func stepDuration(from previous: Date?, to next: Date) -> TimeInterval {

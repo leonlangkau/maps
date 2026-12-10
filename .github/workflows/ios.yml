@@ -117,13 +117,15 @@ jobs:
             name=$1
             shift
             xcrun simctl terminate "$UDID" au.radar.app 2>/dev/null || true
-            xcrun simctl launch "$UDID" au.radar.app "$@"
+            xcrun simctl launch --stderr="$RUNNER_TEMP/$name.log" "$UDID" au.radar.app "$@"
             sleep 30
             xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/$name.png"
             sips -Z 1200 -s format jpeg -s formatOptions 60 "$RUNNER_TEMP/$name.png" --out "$RUNNER_TEMP/$name.jpg" >/dev/null
             echo "=== SHOT $name BEGIN"
             base64 -b 120 -i "$RUNNER_TEMP/$name.jpg"
             echo "=== SHOT $name END"
+            echo "=== LOG $name"
+            tail -40 "$RUNNER_TEMP/$name.log" 2>/dev/null || true
           }
           # The first launch after a fresh boot can take longer than the
           # wait, so warm the app up once. -demo never marks onboarding done.
