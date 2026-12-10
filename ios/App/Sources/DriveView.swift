@@ -74,8 +74,20 @@ struct DriveView: View {
             showsTraffic: model.prefs.showsTraffic,
             drivingView3D: model.prefs.drivingView3D,
             topInset: topHeight,
-            bottomInset: bottomHeight
+            bottomInset: bottomHeight,
+            sheet: sheetCover
         )
+    }
+
+    /// The sheets that leave the map showing, and how much of it they hide.
+    private var sheetCover: SheetCover {
+        switch model.sheet {
+        case .fuel?: return .half
+        case .station?: return .points(440)
+        case .report?: return .points(430)
+        case .threat?: return .points(330)
+        case .search?, .settings?, nil: return .none
+        }
     }
 
     // MARK: - Top

@@ -24,6 +24,16 @@ struct MapScene {
     var drivingView3D: Bool
     var topInset: CGFloat
     var bottomInset: CGFloat
+    var sheet: SheetCover
+}
+
+/// How much of the map a sheet hides from the bottom, so the car and the
+/// route stay in the part that can be seen.
+enum SheetCover: Equatable {
+    case none
+    /// The medium detent: about half the screen.
+    case half
+    case points(CGFloat)
 }
 
 /// Apple Maps under the dashboard.
@@ -89,6 +99,11 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
     private var drivingView3D = true
     private var navigating = false
     private var placedInitially = false
+    /// The whole route is on screen and should stay framed while the panels
+    /// around it change size.
+    private var overviewActive = false
+    private var overviewFrame: UIEdgeInsets = .zero
+    private var cameraLayoutKey = ""
 
     func attach(to map: MKMapView) {
         map.delegate = self
@@ -136,6 +151,7 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
     @objc private func movedByHand(_ recognizer: UIGestureRecognizer) {
         guard recognizer.state == .began else { return }
         followsCar = false
+        overviewActive = false
         callbacks.moved()
     }
 
@@ -292,21 +308,43 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
         followsCar = scene.followsCar
         navigating = scene.navigating
         drivingView3D = scene.drivingView3D
+        if followsCar { overviewActive = false }
 
         if scene.overviewRequest != overviewRequest {
             overviewRequest = scene.overviewRequest
             showOverview(scene, map)
             return
         }
+        if overviewActive, !followsCar {
+            // Panels grew or shrank under the framed route: frame it again.
+            let frame = visibleFrame(scene, map)
+            if abs(frame.top - overviewFrame.top) > 12 || abs(frame.bottom - overviewFrame.bottom) > 12 {
+                showOverview(scene, map)
+            }
+            return
+        }
         guard followsCar, let fix = scene.fix else { return }
 
+        // A sheet opening or the dashboard changing moves where the car
+        // should sit, even when no new fix has arrived.
+        let layoutKey = "\(Int(visibleFrame(scene, map).bottom))|\(navigating)|\(drivingView3D)|\(Int(map.bounds.height))"
+        let relaid = layoutKey != cameraLayoutKey
+        cameraLayoutKey = layoutKey
+
         let first = !placedInitially
-        guard fix.timestamp != lastCameraFix || resumed || first else { return }
-        let duration = first ? 0 : resumed ? 0.6 : Self.stepDuration(from: lastCameraFix, to: fix.timestamp)
+        guard fix.timestamp != lastCameraFix || resumed || first || relaid else { return }
+        let duration: TimeInterval
+        if first {
+            duration = 0
+        } else if resumed || (relaid && fix.timestamp == lastCameraFix) {
+            duration = 0.5
+        } else {
+            duration = Self.stepDuration(from: lastCameraFix, to: fix.timestamp)
+        }
         lastCameraFix = fix.timestamp
         placedInitially = true
 
-        let camera = followCamera(for: fix)
+        let camera = followCamera(for: fix, scene: scene, map: map)
         if duration == 0 {
             map.camera = camera
         } else {
@@ -317,24 +355,46 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
         }
     }
 
+    /// The part of the map not hidden by the status bar, the dashboard or a
+    /// sheet, as insets from the map's own edges.
+    private func visibleFrame(_ scene: MapScene, _ map: MKMapView) -> UIEdgeInsets {
+        let safe = map.safeAreaInsets
+        let sheet: CGFloat
+        switch scene.sheet {
+        case .none: sheet = 0
+        case .half: sheet = map.bounds.height * 0.5
+        case .points(let points): sheet = points
+        }
+        return UIEdgeInsets(
+            top: safe.top + scene.topInset,
+            left: safe.left,
+            bottom: max(safe.bottom + scene.bottomInset + 4, sheet),
+            right: safe.right
+        )
+    }
+
     /// Course up and tilted, further out the faster the car goes, with the
-    /// car low on the screen and the road ahead filling the rest.
-    ///
-    /// The camera looks at a point ahead of the car. MapKit's view is about
-    /// 30 degrees tall, so at these pitches a fifth of the eye distance puts
-    /// the car about three quarters of the way down the screen, clear of the
-    /// trip bar; at a third it would sit behind it.
-    private func followCamera(for fix: Fix) -> MKMapCamera {
+    /// car low in the part of the map that can be seen and the road ahead
+    /// filling the rest.
+    private func followCamera(for fix: Fix, scene: MapScene, map: MKMapView) -> MKMapCamera {
         let speedKmh = fix.speed.kmh
         let distance = min(max(450 + speedKmh * 13, 450), 2_400)
         let heading = drivingView3D ? course : 0
-        let pitch: CGFloat = drivingView3D ? (navigating ? 60 : 48) : 0
-        let lookAhead = drivingView3D ? distance * (navigating ? 0.2 : 0.15) : 0
+        let pitch: Double = drivingView3D ? (navigating ? 60 : 48) : 0
+
+        // Three quarters of the way down the screen, or just above whatever
+        // covers the bottom of it. The top is left out on purpose, so a
+        // warning banner coming and going does not move the map.
+        let height = Double(map.bounds.height)
+        let bottom = Double(visibleFrame(scene, map).bottom)
+        let carY = max(min(height * 0.75, height - bottom - 60), height * 0.3)
+        let lookAhead = FollowCamera.lookAhead(distanceM: distance, pitchDeg: pitch, carAtY: carY, viewHeight: height)
+
         let centre = Geo.destination(lat: fix.lat, lon: fix.lon, bearingDeg: heading, distanceM: lookAhead)
         return MKMapCamera(
             lookingAtCenter: CLLocationCoordinate2D(latitude: centre.lat, longitude: centre.lon),
             fromDistance: distance,
-            pitch: pitch,
+            pitch: CGFloat(pitch),
             heading: heading
         )
     }
@@ -356,11 +416,14 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
             flat.heading = 0
             map.camera = flat
         }
+        let frame = visibleFrame(scene, map)
+        overviewActive = true
+        overviewFrame = frame
         let padding = UIEdgeInsets(
-            top: scene.topInset + 40,
-            left: 40,
-            bottom: scene.bottomInset + 40,
-            right: 40
+            top: frame.top + 36,
+            left: frame.left + 36,
+            bottom: frame.bottom + 36,
+            right: frame.right + 36
         )
         map.setVisibleMapRect(rect, edgePadding: padding, animated: true)
     }
@@ -439,3 +502,4 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
         rotatePuck(mapView)
     }
 }
+

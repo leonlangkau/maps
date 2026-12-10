@@ -125,6 +125,10 @@ jobs:
             base64 -b 120 -i "$RUNNER_TEMP/$name.jpg"
             echo "=== SHOT $name END"
           }
+          # The first launch after a fresh boot can take longer than the
+          # wait, so warm the app up once. -demo never marks onboarding done.
+          xcrun simctl launch "$UDID" au.radar.app -demo -demoStage settings
+          sleep 25
           shoot onboarding
           shoot navigate -demo -demoStage navigate
           shoot preview -demo -demoStage preview
