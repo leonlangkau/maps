@@ -164,6 +164,13 @@ public struct PlaceResult: Codable, Identifiable, Sendable {
     public let address: String?
     public let lat: Double
     public let lon: Double
+
+    public init(name: String, address: String?, lat: Double, lon: Double) {
+        self.name = name
+        self.address = address
+        self.lat = lat
+        self.lon = lon
+    }
 }
 
 public struct RouteStep: Codable, Sendable {

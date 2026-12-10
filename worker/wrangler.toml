@@ -3,9 +3,10 @@ main = "src/index.ts"
 compatibility_date = "2025-01-15"
 compatibility_flags = ["nodejs_compat"]
 
-# Feed polling (gov + optional Waze) and the nightly camera dataset rebuild.
+# Feed polling (gov + optional Waze), hourly fuel prices, and the nightly
+# camera rebuild + servo amenity match.
 [triggers]
-crons = ["*/2 * * * *", "17 16 * * *"]
+crons = ["*/2 * * * *", "23 * * * *", "17 16 * * *"]
 
 [[d1_databases]]
 binding = "DB"
@@ -36,3 +37,11 @@ PMTILES_KEY = "australia.pmtiles"
 #   QLD_API_KEY      qldtraffic.qld.gov.au
 #   VIC_API_KEY      data-exchange.vicroads.vic.gov.au (request via email)
 #   TOMTOM_API_KEY   optional, live congestion flow
+#
+# Fuel prices (all optional; each state switches on when its key is present):
+#   VIC_FUEL_CONSUMER_ID  Service Victoria Servo Saver / Fair Fuel API consumer id
+#   NSW_FUEL_API_KEY      api.nsw.gov.au Fuel API key (NSW + TAS)
+#   NSW_FUEL_API_SECRET   ...and its secret
+#   QLD_FUEL_TOKEN        fuelpricesqld.com.au data consumer subscriber token
+# WA FuelWatch needs no key. Set WA_FUEL_ENABLED = "false" to turn it off, and
+# WA_FUEL_REGIONS to a comma list of FuelWatch region ids to go beyond Perth.

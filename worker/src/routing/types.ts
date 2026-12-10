@@ -46,6 +46,19 @@ export interface Waypoint {
   lon: number;
 }
 
+/** Road types the driver can ask to stay off. */
+export type Avoid = 'tolls' | 'motorways' | 'ferries';
+export const AVOIDS: readonly Avoid[] = ['tolls', 'motorways', 'ferries'];
+
+export interface RouteOptions {
+  avoid?: Avoid[];
+  /**
+   * Stops on the way, in order. A fuel stop is the reason this exists: the
+   * route goes through the servo rather than ending there.
+   */
+  via?: Waypoint[];
+}
+
 export interface PlaceResult {
   name: string;
   address: string | null;
@@ -59,7 +72,7 @@ export interface PlaceResult {
  */
 export interface RoutingProvider {
   id: string;
-  route(from: Waypoint, to: Waypoint, signal?: AbortSignal): Promise<RouteResult>;
+  route(from: Waypoint, to: Waypoint, options?: RouteOptions): Promise<RouteResult>;
   search(
     query: string,
     near: Waypoint | null,

@@ -2,6 +2,7 @@ package au.radar.app
 
 import android.content.Context
 import au.radar.core.AlertSettings
+import au.radar.core.FuelSettings
 import kotlinx.serialization.json.Json
 
 /**
@@ -36,7 +37,20 @@ class SettingsStore(context: Context) {
             .apply()
     }
 
+    /** Fuel and routing preferences, kept apart so a bad blob in one cannot reset the other. */
+    fun loadFuel(): FuelSettings {
+        val stored = prefs.getString(FUEL_KEY, null) ?: return FuelSettings()
+        return runCatching { json.decodeFromString<FuelSettings>(stored) }.getOrElse { FuelSettings() }
+    }
+
+    fun saveFuel(settings: FuelSettings) {
+        prefs.edit()
+            .putString(FUEL_KEY, json.encodeToString(FuelSettings.serializer(), settings))
+            .apply()
+    }
+
     private companion object {
         const val KEY = "alert-settings"
+        const val FUEL_KEY = "fuel-settings"
     }
 }

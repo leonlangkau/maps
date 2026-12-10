@@ -23,6 +23,21 @@ enum SettingsStore {
         return merged
     }
 
+    private static let fuelKey = "au.radar.fuelSettings"
+
+    /// Fuel and routing preferences, kept apart so a bad blob in one cannot reset the other.
+    static func loadFuel() -> FuelSettings {
+        guard let data = UserDefaults.standard.data(forKey: fuelKey),
+              let saved = try? JSONDecoder().decode(FuelSettings.self, from: data)
+        else { return FuelSettings() }
+        return saved
+    }
+
+    static func saveFuel(_ settings: FuelSettings) {
+        guard let data = try? JSONEncoder().encode(settings) else { return }
+        UserDefaults.standard.set(data, forKey: fuelKey)
+    }
+
     static func save(_ settings: AlertSettings) {
         guard let data = try? JSONEncoder().encode(settings) else { return }
         UserDefaults.standard.set(data, forKey: key)

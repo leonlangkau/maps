@@ -13,11 +13,13 @@ import {
   handleRetractReport,
   handleVoteReport,
 } from './routes/reports';
+import { handleFuelBrands, handleFuelNear, handleFuelRoute } from './routes/fuel';
 import { handleRoute, handleSearch } from './routes/route';
 import { handleStyle } from './routes/style';
 import { handleTile } from './routes/tiles';
 import { refreshCameras } from './cameras/ingest';
 import { pollFeeds } from './cron';
+import { pollFuel, refreshFuelAmenities } from './fuel/ingest';
 
 const REPORT_VOTE = /^\/v1\/reports\/([A-Za-z0-9-]{8,64})\/(confirm|deny)$/;
 const REPORT_ID = /^\/v1\/reports\/([A-Za-z0-9-]{8,64})$/;
@@ -68,6 +70,10 @@ export default {
     if (path === '/v1/route' && method === 'GET') return handleRoute(request, env);
     if (path === '/v1/search' && method === 'GET') return handleSearch(request, env);
 
+    if (path === '/v1/fuel/route' && method === 'POST') return handleFuelRoute(request, env);
+    if (path === '/v1/fuel/near' && method === 'GET') return handleFuelNear(request, env);
+    if (path === '/v1/fuel/brands' && method === 'GET') return handleFuelBrands(env);
+
     // Manual triggers, so a new deployment does not have to wait for the cron.
     if (path === '/v1/admin/poll' && method === 'POST') {
       ctx.waitUntil(pollFeeds(env, Date.now()));
@@ -76,6 +82,15 @@ export default {
     if (path === '/v1/admin/cameras' && method === 'POST') {
       const report = await refreshCameras(env, Date.now());
       return json({ report });
+    }
+
+    if (path === '/v1/admin/fuel' && method === 'POST') {
+      const now = Date.now();
+      await pollFuel(env, now);
+      const matched = url.searchParams.get('amenities') === '1'
+        ? await refreshFuelAmenities(env, now)
+        : null;
+      return json({ polled: true, amenitiesMatched: matched });
     }
 
     return problem(404, 'no such endpoint');

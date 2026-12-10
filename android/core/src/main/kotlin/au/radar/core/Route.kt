@@ -38,6 +38,32 @@ object Polyline {
         return points
     }
 
+    /** The inverse of [decode]: how the fuel search sends the route still ahead. */
+    fun encode(points: List<RoutePoint>, precision: Int = 6): String {
+        val factor = Math.pow(10.0, precision.toDouble())
+        val out = StringBuilder(points.size * 8)
+        var prevLat = 0L
+        var prevLon = 0L
+        for (p in points) {
+            val lat = Math.round(p.lat * factor)
+            val lon = Math.round(p.lon * factor)
+            writeVarint(out, lat - prevLat)
+            writeVarint(out, lon - prevLon)
+            prevLat = lat
+            prevLon = lon
+        }
+        return out.toString()
+    }
+
+    private fun writeVarint(out: StringBuilder, delta: Long) {
+        var v = if (delta < 0) (delta shl 1).inv() else delta shl 1
+        while (v >= 0x20) {
+            out.append(((0x20 or (v and 0x1f).toInt()) + 63).toChar())
+            v = v shr 5
+        }
+        out.append((v.toInt() + 63).toChar())
+    }
+
     /** Returns the decoded delta and the next index, or null on a truncated string. */
     private fun readVarint(encoded: String, start: Int): Pair<Int, Int>? {
         var index = start
