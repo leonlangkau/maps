@@ -1062,7 +1062,7 @@ final class AppModel {
 
         switch stage {
         case "preview":
-            location.simulate(along: line, speedKmh: 3)
+            location.simulate(along: line, speedKmh: 0)
             destination = airport
             options = await AppModel.countThreats(on: found, threats: allThreats)
             selectedOption = 0
@@ -1070,14 +1070,14 @@ final class AppModel {
             followsCar = false
             overviewRequest += 1
         case "fuel":
-            location.simulate(along: line, speedKmh: 3)
+            location.simulate(along: line, speedKmh: 0)
             openFuel()
         case "search":
-            location.simulate(along: line, speedKmh: 3)
+            location.simulate(along: line, speedKmh: 0)
             openSearch()
             search.update(query: "Lygon St")
         case "settings":
-            location.simulate(along: line, speedKmh: 3)
+            location.simulate(along: line, speedKmh: 0)
             sheet = .settings
         default:
             location.simulate(along: line, speedKmh: 80) { [weak self] in

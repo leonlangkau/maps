@@ -319,12 +319,17 @@ final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDele
 
     /// Course up and tilted, further out the faster the car goes, with the
     /// car low on the screen and the road ahead filling the rest.
+    ///
+    /// The camera looks at a point ahead of the car. MapKit's view is about
+    /// 30 degrees tall, so at these pitches a fifth of the eye distance puts
+    /// the car about three quarters of the way down the screen, clear of the
+    /// trip bar; at a third it would sit behind it.
     private func followCamera(for fix: Fix) -> MKMapCamera {
         let speedKmh = fix.speed.kmh
         let distance = min(max(450 + speedKmh * 13, 450), 2_400)
         let heading = drivingView3D ? course : 0
         let pitch: CGFloat = drivingView3D ? (navigating ? 60 : 48) : 0
-        let lookAhead = drivingView3D ? distance * 0.3 : 0
+        let lookAhead = drivingView3D ? distance * (navigating ? 0.2 : 0.15) : 0
         let centre = Geo.destination(lat: fix.lat, lon: fix.lon, bearingDeg: heading, distanceM: lookAhead)
         return MKMapCamera(
             lookingAtCenter: CLLocationCoordinate2D(latitude: centre.lat, longitude: centre.lon),
