@@ -53,6 +53,16 @@ final class DriveModel: ObservableObject {
     @Published var selectedThreat: Threat?
     @Published private(set) var toast: String?
 
+    // Fuel
+    @Published private(set) var fuelSettings = SettingsStore.loadFuel()
+    @Published var fuelOpen = false
+    @Published private(set) var fuelLoading = false
+    @Published private(set) var fuelResult: FuelResult?
+    @Published private(set) var fuelBrands: [FuelBrand] = []
+    /// The servo the current route goes through, until the car reaches it.
+    @Published private(set) var fuelStop: FuelStation?
+    private var fuelTask: Task<Void, Never>?
+
     let location = LocationProvider()
 
     private let api: RadarApi
@@ -132,6 +142,13 @@ final class DriveModel: ObservableObject {
     private func onFix(_ snapshot: LocationProvider.CarStateSnapshot) {
         lastCar = snapshot
         speed = snapshot.speed
+
+        // Once the car is at the servo, the stop is done: later reroutes and
+        // traffic refreshes go straight to the destination.
+        if let stop = fuelStop,
+           Geo.distanceM(snapshot.lat, snapshot.lon, stop.lat, stop.lon) < 150 {
+            fuelStop = nil
+        }
 
         let car = CarState(
             lat: snapshot.lat,
@@ -230,10 +247,8 @@ final class DriveModel: ObservableObject {
 
         guard let destination else { return }
         Task {
-            guard let result = try? await api.route(
-                fromLat: car.lat, fromLon: car.lon,
-                toLat: destination.lat, toLon: destination.lon
-            ), let option = result.routes.first else { return }
+            guard let result = try? await routeTo(fromLat: car.lat, fromLon: car.lon, destination),
+                  let option = result.routes.first else { return }
 
             lastSpokenStep = -1
             route = option
@@ -331,10 +346,7 @@ final class DriveModel: ObservableObject {
 
         Task {
             do {
-                let result = try await api.route(
-                    fromLat: car.lat, fromLon: car.lon,
-                    toLat: place.lat, toLon: place.lon
-                )
+                let result = try await routeTo(fromLat: car.lat, fromLon: car.lon, place)
                 guard let option = result.routes.first else {
                     navMode = .idle
                     show(toast: "No route found")
@@ -394,10 +406,7 @@ final class DriveModel: ObservableObject {
         guard navMode == .navigating, let car = lastCar, let destination else { return }
 
         do {
-            let result = try await api.route(
-                fromLat: car.lat, fromLon: car.lon,
-                toLat: destination.lat, toLon: destination.lon
-            )
+            let result = try await routeTo(fromLat: car.lat, fromLon: car.lon, destination)
             guard let option = result.routes.first else { return }
             lastSpokenStep = 0
             route = option
@@ -421,6 +430,107 @@ final class DriveModel: ObservableObject {
         selectedRoute = 0
         progress = nil
         destination = nil
+        fuelStop = nil
+    }
+
+    // MARK: - Fuel
+
+    /// Every route request goes through here so avoid and a fuel stop are never forgotten.
+    private func routeTo(fromLat: Double, fromLon: Double, _ destination: PlaceResult) async throws -> RouteResult {
+        try await api.route(
+            fromLat: fromLat, fromLon: fromLon,
+            toLat: destination.lat, toLon: destination.lon,
+            avoid: fuelSettings.avoid,
+            via: fuelStop.map { [(lat: $0.lat, lon: $0.lon)] } ?? []
+        )
+    }
+
+    func openFuel() {
+        fuelOpen = true
+        refreshFuel()
+        if fuelBrands.isEmpty {
+            Task { if let brands = try? await api.fuelBrands() { fuelBrands = brands } }
+        }
+    }
+
+    func update(fuelSettings next: FuelSettings) {
+        let avoidChanged = next.avoid != fuelSettings.avoid
+        fuelSettings = next
+        SettingsStore.saveFuel(next)
+        if fuelOpen { refreshFuel() }
+        // A new avoid preference should reshape the route already on screen.
+        if avoidChanged { rebuildRoute() }
+    }
+
+    /// With a route: servos along what is still ahead. Without one: the
+    /// cheapest within 8 km, scored the same way so a far one has to earn it.
+    func refreshFuel() {
+        fuelTask?.cancel()
+        fuelLoading = true
+        let settings = fuelSettings
+        let geometry = routeGeometry
+        let car = lastCar
+        fuelTask = Task {
+            defer { fuelLoading = false }
+            do {
+                if route != nil, geometry.count >= 2 {
+                    let ahead = car.map {
+                        RouteTracker.aheadSlice(geometry: geometry, lat: $0.lat, lon: $0.lon, lengthM: .greatestFiniteMagnitude)
+                    } ?? geometry
+                    fuelResult = try await api.fuelOnRoute(
+                        FuelRouteRequest(settings: settings, geometry: Polyline.encode(ahead))
+                    )
+                } else if let car {
+                    fuelResult = try await api.fuelNear(lat: car.lat, lon: car.lon, radiusKm: 8, settings: settings)
+                } else {
+                    show(toast: "Waiting for a GPS fix")
+                }
+            } catch is CancellationError {
+            } catch {
+                show(toast: "Fuel prices unavailable")
+            }
+        }
+    }
+
+    /// The deep link for a station, or nil when the stop is routed in-app.
+    func goTo(_ station: FuelStation, with app: NavApp? = nil) -> URL? {
+        fuelOpen = false
+        switch app ?? fuelSettings.navApp {
+        case .waze:
+            return NavHandoff.waze(lat: station.lat, lon: station.lon)
+        case .googleMaps:
+            return NavHandoff.googleMaps(
+                stopLat: station.lat, stopLon: station.lon,
+                destination: destination.map { (lat: $0.lat, lon: $0.lon) }
+            )
+        case .inApp:
+            if destination != nil {
+                fuelStop = station
+                rebuildRoute()
+            } else {
+                // No trip yet: the servo is the trip.
+                pickDestination(PlaceResult(name: station.name, address: station.address, lat: station.lat, lon: station.lon))
+            }
+            return nil
+        }
+    }
+
+    /// Re-ask for the current destination with the current preferences and stop.
+    private func rebuildRoute() {
+        guard route != nil, let car = lastCar, let destination else { return }
+        Task {
+            do {
+                let result = try await routeTo(fromLat: car.lat, fromLon: car.lon, destination)
+                guard let option = result.routes.first else { return }
+                route = option
+                routeGeometry = Polyline.decode(option.geometry)
+                routeChoices = []
+                selectedRoute = 0
+                lastSpokenStep = -1
+            } catch {
+                show(toast: "Could not add the stop")
+            }
+        }
     }
 
     // MARK: - Reports

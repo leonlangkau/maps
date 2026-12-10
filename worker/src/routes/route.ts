@@ -2,21 +2,42 @@ import { json, problem } from '../lib/http';
 import type { Env } from '../lib/types';
 import { mapboxProvider } from '../routing/mapbox';
 import { valhallaProvider } from '../routing/valhalla';
-import type { RoutingProvider, Waypoint } from '../routing/types';
+import { AVOIDS, type Avoid, type RoutingProvider, type Waypoint } from '../routing/types';
 
 /**
  * The routing provider lives behind this one function so the apps never learn
  * which vendor is in use. Set VALHALLA_URL to move off Mapbox without touching
  * either app.
  */
-function providerFor(env: Env): RoutingProvider | null {
+export function providerFor(env: Env): RoutingProvider | null {
   const valhalla = (env as unknown as { VALHALLA_URL?: string }).VALHALLA_URL;
   if (valhalla) return valhallaProvider(valhalla);
   if (env.MAPBOX_TOKEN) return mapboxProvider(env.MAPBOX_TOKEN);
   return null;
 }
 
-function parsePoint(raw: string | null): Waypoint | null {
+/** "tolls,motorways" -> ['tolls', 'motorways'], dropping anything unknown. */
+export function parseAvoid(raw: string | null): Avoid[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((a) => a.trim().toLowerCase())
+    .filter((a): a is Avoid => (AVOIDS as readonly string[]).includes(a));
+}
+
+/** "lon,lat;lon,lat" -> waypoints. Null if any pair is malformed. */
+export function parseVia(raw: string | null): Waypoint[] | null {
+  if (!raw) return [];
+  const out: Waypoint[] = [];
+  for (const pair of raw.split(';')) {
+    const p = parsePoint(pair);
+    if (!p) return null;
+    out.push(p);
+  }
+  return out.length <= 3 ? out : null;
+}
+
+export function parsePoint(raw: string | null): Waypoint | null {
   if (!raw) return null;
   const parts = raw.split(',').map(Number);
   if (parts.length !== 2) return null;
@@ -34,9 +55,12 @@ export async function handleRoute(request: Request, env: Env): Promise<Response>
   const from = parsePoint(url.searchParams.get('from'));
   const to = parsePoint(url.searchParams.get('to'));
   if (!from || !to) return problem(400, 'from and to must be lon,lat pairs');
+  const via = parseVia(url.searchParams.get('via'));
+  if (!via) return problem(400, 'via must be up to three lon,lat pairs separated by ;');
+  const avoid = parseAvoid(url.searchParams.get('avoid'));
 
   try {
-    const result = await provider.route(from, to);
+    const result = await provider.route(from, to, { avoid, via });
     return json(result, { headers: { 'cache-control': 'no-store' } });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

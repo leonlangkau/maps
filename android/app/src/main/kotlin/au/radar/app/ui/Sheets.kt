@@ -56,7 +56,7 @@ import au.radar.core.Threat
  * layer at any price worth paying.
  */
 @Composable
-private fun GlassSheet(
+internal fun GlassSheet(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -83,7 +83,7 @@ private fun GlassSheet(
 }
 
 @Composable
-private fun SheetTitle(text: String) {
+internal fun SheetTitle(text: String) {
     Text(text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
 }
 
@@ -395,7 +395,7 @@ fun ThreatSheet(
 // MARK: - Shared
 
 @Composable
-private fun GlassActionButton(
+internal fun GlassActionButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,

@@ -84,17 +84,64 @@ class RadarApi(
         return wrapper.places
     }
 
+    /**
+     * [avoid] takes [Avoid] codes ("tolls", "motorways", "ferries"); [via] is an
+     * ordered list of (lat, lon) stops, which is how a fuel stop joins the trip.
+     */
     suspend fun route(
         fromLat: Double,
         fromLon: Double,
         toLat: Double,
         toLon: Double,
+        avoid: List<String> = emptyList(),
+        via: List<Pair<Double, Double>> = emptyList(),
     ): RouteResult {
+        val avoidParam = if (avoid.isEmpty()) "" else "&avoid=${avoid.joinToString(",")}"
+        val viaParam = if (via.isEmpty()) "" else
+            "&via=" + via.joinToString("%3B") { (lat, lon) -> "$lon,$lat" }
         val reply = transport.get(
-            "$base/v1/route?from=$fromLon,$fromLat&to=$toLon,$toLat",
+            "$base/v1/route?from=$fromLon,$fromLat&to=$toLon,$toLat$avoidParam$viaParam",
             headers(),
         )
         return json.decodeFromString(require(reply, "route"))
+    }
+
+    /** Servos along the route on screen, ranked by what the stop costs in total. */
+    suspend fun fuelOnRoute(request: FuelRouteRequest): FuelResult {
+        val reply = transport.send(
+            "POST",
+            "$base/v1/fuel/route",
+            headers(withBody = true),
+            json.encodeToString(FuelRouteRequest.serializer(), request),
+        )
+        return json.decodeFromString(require(reply, "fuel on route"))
+    }
+
+    /** No route yet: the cheapest servos within [radiusKm] of here. */
+    suspend fun fuelNear(lat: Double, lon: Double, radiusKm: Double, settings: FuelSettings): FuelResult {
+        val params = buildList {
+            add("lat=$lat")
+            add("lon=$lon")
+            add("radiusKm=$radiusKm")
+            add("fuel=${settings.fuel}")
+            add("fillLitres=${settings.fillLitres}")
+            add("litresPer100km=${settings.litresPer100km}")
+            add("valuePerHour=${settings.valuePerHour}")
+            add("openNow=${settings.openNow}")
+            settings.maxAgeHours?.let { add("maxAgeHours=$it") }
+            if (settings.brands.isNotEmpty()) add("brands=" + settings.brands.joinToString(",") { it.encodeUrlComponent() })
+            if (settings.excludeBrands.isNotEmpty()) {
+                add("excludeBrands=" + settings.excludeBrands.joinToString(",") { it.encodeUrlComponent() })
+            }
+            if (settings.amenities.isNotEmpty()) add("amenities=" + settings.amenities.joinToString(","))
+        }.joinToString("&")
+        val reply = transport.get("$base/v1/fuel/near?$params", headers())
+        return json.decodeFromString(require(reply, "fuel near"))
+    }
+
+    suspend fun fuelBrands(): List<FuelBrand> {
+        val reply = transport.get("$base/v1/fuel/brands", headers())
+        return json.decodeFromString<FuelBrands>(require(reply, "fuel brands")).brands
     }
 
     suspend fun report(request: ReportRequest): String {

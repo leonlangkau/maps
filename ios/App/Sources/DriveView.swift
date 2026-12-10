@@ -72,6 +72,11 @@ struct DriveView: View {
             .presentationDetents([.height(320)])
             .presentationBackground(.thinMaterial)
         }
+        .sheet(isPresented: $model.fuelOpen) {
+            FuelSheet(model: model)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(.thinMaterial)
+        }
         .sheet(isPresented: $showingSettings) {
             SettingsScreen(model: model)
         }
@@ -131,6 +136,12 @@ struct DriveView: View {
 
     private var controlStack: some View {
         VStack(spacing: 12) {
+            GlassCircleButton(
+                systemImage: "fuelpump.fill",
+                label: "Cheapest fuel",
+                size: 48
+            ) { model.openFuel() }
+
             GlassCircleButton(
                 systemImage: "gearshape.fill",
                 label: "Settings",

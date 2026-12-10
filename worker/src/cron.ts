@@ -1,4 +1,5 @@
 import { refreshCameras } from './cameras/ingest';
+import { pollFuel, refreshFuelAmenities } from './fuel/ingest';
 import { AUSTRALIA } from './lib/geo';
 import {
   activeRegions,
@@ -9,6 +10,9 @@ import {
 } from './lib/store';
 import type { Env } from './lib/types';
 import { SOURCES } from './sources';
+
+/** Hourly, off the hour so it never lands on the same minute as a hazard poll. */
+export const FUEL_CRON = '23 * * * *';
 
 const ACTIVE_WINDOW_MS = 60 * 60 * 1000;
 
@@ -57,9 +61,16 @@ export async function scheduled(
   ctx: ExecutionContext,
 ): Promise<void> {
   const now = Date.now();
-  // The nightly cron rebuilds camera data; every other tick polls live feeds.
+  // The nightly cron rebuilds camera data and re-matches servo amenities;
+  // the hourly one pulls fuel prices; every other tick polls live hazards.
   if (event.cron === '17 16 * * *') {
-    ctx.waitUntil(refreshCameras(env, now).then(() => undefined));
+    ctx.waitUntil(
+      Promise.all([refreshCameras(env, now), refreshFuelAmenities(env, now)]).then(() => undefined),
+    );
+    return;
+  }
+  if (event.cron === FUEL_CRON) {
+    ctx.waitUntil(pollFuel(env, now));
     return;
   }
   ctx.waitUntil(pollFeeds(env, now));

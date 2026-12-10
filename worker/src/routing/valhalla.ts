@@ -4,6 +4,7 @@ import type {
   RouteOption,
   RouteResult,
   RoutingProvider,
+  RouteOptions,
   Waypoint,
 } from './types';
 
@@ -34,13 +35,24 @@ export function valhallaProvider(baseUrl: string): RoutingProvider {
   return {
     id: 'valhalla',
 
-    async route(from: Waypoint, to: Waypoint) {
+    async route(from: Waypoint, to: Waypoint, options: RouteOptions = {}) {
+      const avoid = new Set(options.avoid ?? []);
       const body = {
         locations: [
           { lat: from.lat, lon: from.lon },
+          // 'through' keeps the trip as one leg, so the single-shape read below
+          // still covers the whole route.
+          ...(options.via ?? []).map((p) => ({ lat: p.lat, lon: p.lon, type: 'through' })),
           { lat: to.lat, lon: to.lon },
         ],
         costing: 'auto',
+        costing_options: {
+          auto: {
+            use_tolls: avoid.has('tolls') ? 0 : 0.5,
+            use_highways: avoid.has('motorways') ? 0 : 1,
+            use_ferry: avoid.has('ferries') ? 0 : 0.5,
+          },
+        },
         directions_options: { units: 'kilometers', language: 'en-AU' },
       };
 

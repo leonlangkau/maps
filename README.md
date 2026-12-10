@@ -2,7 +2,9 @@
 
 A speed camera and road hazard warning app for Australia, for iPhone and
 Android. It tells you what is on the road ahead — cameras, crashes, closures,
-flooding, roadworks — and otherwise stays quiet.
+flooding, roadworks — and otherwise stays quiet. It also finds the cheapest
+fuel along your route and hands the stop to Waze or Google Maps
+([docs/fuel.md](docs/fuel.md)).
 
 ## What is here
 
@@ -52,11 +54,13 @@ implementation is already written for the day that arrangement stops suiting.
 5. **[docs/speed-and-traffic.md](docs/speed-and-traffic.md)** — why the
    speedometer is filtered the way it is, and why it is the one thing that is
    not glass.
-6. **[docs/waze-layer.md](docs/waze-layer.md)** — the one component with real
+6. **[docs/fuel.md](docs/fuel.md)** — cheapest fuel on the way: ranking,
+   filters, the Waze / Google Maps hand-off, and the four price feeds.
+7. **[docs/waze-layer.md](docs/waze-layer.md)** — the one component with real
    risk attached. Read before enabling it.
-7. **[docs/building-the-apps.md](docs/building-the-apps.md)** — getting it onto a
+8. **[docs/building-the-apps.md](docs/building-the-apps.md)** — getting it onto a
    phone.
-8. **[docs/ui-preview.html](docs/ui-preview.html)** — the interface, screen by
+9. **[docs/ui-preview.html](docs/ui-preview.html)** — the interface, screen by
    screen. Open it in a browser.
 
 ## Is this legal?

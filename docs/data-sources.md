@@ -126,6 +126,12 @@ Valhalla — that implementation is already written in
 `worker/src/routing/valhalla.ts`, and would want a small VPS with the Australia
 OSM extract.
 
+## Fuel prices
+
+Four official state schemes (VIC, NSW+TAS, QLD, WA), plus OpenStreetMap for
+opening hours and amenities. Keys, limits and the Victorian 24-hour delay are
+in [fuel.md](fuel.md#data-sources).
+
 ## The basemap — Protomaps and OpenStreetMap
 
 OpenStreetMap data, built by Protomaps into a single PMTiles archive, served out

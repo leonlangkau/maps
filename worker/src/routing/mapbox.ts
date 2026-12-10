@@ -5,9 +5,16 @@ import type {
   RouteOption,
   RouteResult,
   RouteStep,
+  RouteOptions,
   RoutingProvider,
   Waypoint,
 } from './types';
+
+const MAPBOX_EXCLUDE: Record<string, string> = {
+  tolls: 'toll',
+  motorways: 'motorway',
+  ferries: 'ferry',
+};
 
 interface MapboxStep {
   distance?: number;
@@ -81,12 +88,20 @@ export function mapboxProvider(token: string): RoutingProvider {
   return {
     id: 'mapbox',
 
-    async route(from: Waypoint, to: Waypoint) {
-      const coords = `${from.lon},${from.lat};${to.lon},${to.lat}`;
+    async route(from: Waypoint, to: Waypoint, options: RouteOptions = {}) {
+      const via = options.via ?? [];
+      const coords = [from, ...via, to].map((p) => `${p.lon},${p.lat}`).join(';');
+      const exclude = (options.avoid ?? [])
+        .map((a) => MAPBOX_EXCLUDE[a])
+        .filter(Boolean)
+        .join(',');
       const url =
         `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/${coords}` +
         `?access_token=${encodeURIComponent(token)}` +
-        `&geometries=polyline6&overview=full&steps=true&alternatives=true` +
+        // Alternatives only make sense between two points; with a fuel stop in
+        // the middle the driver has already chosen the shape of the trip.
+        `&geometries=polyline6&overview=full&steps=true&alternatives=${via.length === 0}` +
+        (exclude ? `&exclude=${exclude}` : '') +
         // congestion paints the line; duration_typical is what the same trip
         // usually takes, which is how we work out what traffic is costing.
         `&annotations=congestion,duration,speed&language=en&voice_units=metric`;

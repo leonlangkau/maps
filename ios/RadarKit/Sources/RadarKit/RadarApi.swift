@@ -167,17 +167,71 @@ public struct RadarApi: Sendable {
         return try decode(reply, as: Wrapper.self, what: "search").places
     }
 
+    /// `avoid` keeps the route off tolls, motorways or ferries; `via` is an
+    /// ordered list of stops, which is how a fuel stop joins the trip.
     public func route(
         fromLat: Double, fromLon: Double,
-        toLat: Double, toLon: Double
+        toLat: Double, toLon: Double,
+        avoid: [Avoid] = [],
+        via: [(lat: Double, lon: Double)] = []
     ) async throws -> RouteResult {
+        var path = "/v1/route?from=\(fromLon),\(fromLat)&to=\(toLon),\(toLat)"
+        if !avoid.isEmpty { path += "&avoid=" + avoid.map(\.rawValue).joined(separator: ",") }
+        if !via.isEmpty { path += "&via=" + via.map { "\($0.lon),\($0.lat)" }.joined(separator: "%3B") }
         let reply = try await transport.send(
             method: "GET",
-            url: try url("/v1/route?from=\(fromLon),\(fromLat)&to=\(toLon),\(toLat)"),
+            url: try url(path),
             headers: headers(),
             body: nil
         )
         return try decode(reply, as: RouteResult.self, what: "route")
+    }
+
+    /// Servos along the route on screen, ranked by what the stop costs in total.
+    public func fuelOnRoute(_ request: FuelRouteRequest) async throws -> FuelResult {
+        let reply = try await transport.send(
+            method: "POST",
+            url: try url("/v1/fuel/route"),
+            headers: headers(withBody: true),
+            body: try JSONEncoder().encode(request)
+        )
+        return try decode(reply, as: FuelResult.self, what: "fuel on route")
+    }
+
+    /// No route yet: the cheapest servos within `radiusKm` of here.
+    public func fuelNear(
+        lat: Double, lon: Double, radiusKm: Double, settings s: FuelSettings
+    ) async throws -> FuelResult {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.~"))
+        let enc = { (v: String) in v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v }
+        var params = [
+            "lat=\(lat)", "lon=\(lon)", "radiusKm=\(radiusKm)", "fuel=\(s.fuel.rawValue)",
+            "fillLitres=\(s.fillLitres)", "litresPer100km=\(s.litresPer100km)",
+            "valuePerHour=\(s.valuePerHour)", "openNow=\(s.openNow)",
+        ]
+        if let age = s.maxAgeHours { params.append("maxAgeHours=\(age)") }
+        if !s.brands.isEmpty { params.append("brands=" + s.brands.map(enc).joined(separator: ",")) }
+        if !s.excludeBrands.isEmpty {
+            params.append("excludeBrands=" + s.excludeBrands.map(enc).joined(separator: ","))
+        }
+        if !s.amenities.isEmpty {
+            params.append("amenities=" + s.amenities.map(\.rawValue).joined(separator: ","))
+        }
+        let reply = try await transport.send(
+            method: "GET",
+            url: try url("/v1/fuel/near?" + params.joined(separator: "&")),
+            headers: headers(),
+            body: nil
+        )
+        return try decode(reply, as: FuelResult.self, what: "fuel near")
+    }
+
+    public func fuelBrands() async throws -> [FuelBrand] {
+        let reply = try await transport.send(
+            method: "GET", url: try url("/v1/fuel/brands"), headers: headers(), body: nil
+        )
+        struct Wrapper: Decodable { let brands: [FuelBrand] }
+        return try decode(reply, as: Wrapper.self, what: "fuel brands").brands
     }
 
     @discardableResult

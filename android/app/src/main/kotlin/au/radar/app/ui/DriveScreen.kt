@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolumeOff
@@ -39,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -71,6 +73,19 @@ fun DriveScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showReport by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    // Waze and Google Maps hand-offs. The view model cannot start an Activity,
+    // so it leaves the link here; if the app is missing, the https link still
+    // opens in the browser, which offers to install it.
+    state.pendingLaunch?.let { link ->
+        LaunchedEffect(link) {
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+            viewModel.launchHandled()
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         MapScreen(
@@ -137,6 +152,14 @@ fun DriveScreen(
                 SpeedReadout(state.speed, state.postedLimit)
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    GlassIconButton(
+                        onClick = viewModel::openFuel,
+                        contentDescription = "Cheapest fuel",
+                        size = 50.dp,
+                    ) { Icon(Icons.Filled.LocalGasStation, contentDescription = null) }
+
+                    Spacer(Modifier.height(12.dp))
+
                     GlassIconButton(
                         onClick = { showSettings = true },
                         contentDescription = "Settings",
@@ -206,6 +229,19 @@ fun DriveScreen(
                 onConfirm = { viewModel.vote(threat, true) },
                 onDeny = { viewModel.vote(threat, false) },
                 onDismiss = { viewModel.selectThreat(null) },
+            )
+        }
+
+        if (state.fuelOpen) {
+            FuelSheet(
+                settings = state.fuelSettings,
+                result = state.fuelResult,
+                loading = state.fuelLoading,
+                brands = state.fuelBrands,
+                hasRoute = state.route != null,
+                onChange = viewModel::updateFuelSettings,
+                onPick = viewModel::goToStation,
+                onDismiss = viewModel::closeFuel,
             )
         }
 
