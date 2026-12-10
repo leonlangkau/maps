@@ -59,11 +59,11 @@ const strings = (v: unknown): string[] => {
 };
 
 /**
- * Defaults suit a 3.0 flat-six on premium: P95, a 50 L fill, 10.5 L/100 km.
+ * Defaults suit a 3.0 flat-six on premium: P98, a 50 L fill, 10.5 L/100 km.
  * Every one is overridable per request.
  */
 export function parseFuelQuery(raw: Record<string, unknown>): FuelQuery | string {
-  const fuel = raw.fuel ?? 'P95';
+  const fuel = raw.fuel ?? 'P98';
   if (!isFuelType(fuel)) return `fuel must be one of ${Object.keys(FUEL_LABELS).join(', ')}`;
   const within = raw.withinKm;
   const maxAge = raw.maxAgeHours;

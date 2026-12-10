@@ -62,10 +62,10 @@ public enum NavApp: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 }
 
-/// Defaults suit a 3.0 flat-six on premium: 95, a 50 litre fill,
+/// Defaults suit a 3.0 flat-six on premium: 98, a 50 litre fill,
 /// 10.5 L/100 km, no more than 3 km out of the way.
 public struct FuelSettings: Codable, Equatable, Sendable {
-    public var fuel: FuelType = .p95
+    public var fuel: FuelType = .p98
     public var maxDetourKm: Double = 3
     public var fillLitres: Double = 50
     public var litresPer100km: Double = 10.5

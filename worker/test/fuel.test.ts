@@ -307,9 +307,9 @@ describe('OpenStreetMap match', () => {
 });
 
 describe('request parsing', () => {
-  it('defaults to P95 and clamps silly numbers', () => {
+  it('defaults to P98 and clamps silly numbers', () => {
     const q = parseFuelQuery({ maxDetourKm: 999, brands: 'Shell, BP', openNow: 'true' });
-    expect(q).toMatchObject({ fuel: 'P95', maxDetourKm: 30, brands: ['Shell', 'BP'], openNow: true });
+    expect(q).toMatchObject({ fuel: 'P98', maxDetourKm: 30, brands: ['Shell', 'BP'], openNow: true });
   });
 
   it('rejects an unknown fuel', () => {

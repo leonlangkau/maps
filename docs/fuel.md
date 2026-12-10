@@ -21,7 +21,7 @@ routing calls. A servo within 60 m of the line counts as on the road.
 "Saves $X" is against the median pump price of everything that passed your
 filters along this route, after the detour.
 
-Defaults suit a 3.0 flat-six on premium: P95, a 50 L fill, 10.5 L/100 km,
+Defaults suit a 3.0 flat-six on premium: P98, a 50 L fill, 10.5 L/100 km,
 3 km max detour, time not counted. All of it is in the fuel settings, saved on
 the phone.
 

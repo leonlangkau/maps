@@ -49,7 +49,7 @@ class FuelTest {
         assertEquals("POST", method)
         assertContains(url, "/v1/fuel/route")
         assertContains(body!!, "\"geometry\":\"abc123\"")
-        assertContains(body, "\"fuel\":\"P95\"")
+        assertContains(body, "\"fuel\":\"P98\"")
         assertContains(body, "\"brands\":[\"Shell\"]")
         assertEquals(199.9, result.stations.single().price)
         assertEquals(true, result.stations.single().open)
@@ -60,7 +60,7 @@ class FuelTest {
         val t = RecordingTransport(sample)
         api(t).fuelNear(-37.8, 145.0, 5.0, FuelSettings(amenities = listOf("toilets", "air")))
         val url = t.requests.single().second
-        assertContains(url, "/v1/fuel/near?lat=-37.8&lon=145.0&radiusKm=5.0&fuel=P95")
+        assertContains(url, "/v1/fuel/near?lat=-37.8&lon=145.0&radiusKm=5.0&fuel=P98")
         assertContains(url, "amenities=toilets,air")
     }
 
@@ -102,8 +102,8 @@ class FuelTest {
     @Test
     fun `defaults suit a premium flat six`() {
         val s = FuelSettings()
-        assertEquals(FuelType.P95, s.fuelType)
-        assertEquals(FuelType.P95, FuelType.fromCode("nonsense"))
+        assertEquals(FuelType.P98, s.fuelType)
+        assertEquals(FuelType.P98, FuelType.fromCode("nonsense"))
     }
 
     @Test

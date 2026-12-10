@@ -24,7 +24,7 @@ enum class FuelType(val code: String, val label: String) {
     ;
 
     companion object {
-        fun fromCode(code: String): FuelType = entries.firstOrNull { it.code == code } ?: P95
+        fun fromCode(code: String): FuelType = entries.firstOrNull { it.code == code } ?: P98
     }
 }
 
@@ -49,11 +49,11 @@ enum class NavApp(val label: String) { IN_APP("Radar"), WAZE("Waze"), GOOGLE_MAP
 
 /**
  * The driver's fuel and routing preferences. Defaults suit a 3.0 flat-six on
- * premium: 95, a 50 litre fill, 10.5 L/100 km, no more than 3 km out of the way.
+ * premium: 98, a 50 litre fill, 10.5 L/100 km, no more than 3 km out of the way.
  */
 @Serializable
 data class FuelSettings(
-    val fuel: String = FuelType.P95.code,
+    val fuel: String = FuelType.P98.code,
     val maxDetourKm: Double = 3.0,
     val fillLitres: Double = 50.0,
     val litresPer100km: Double = 10.5,

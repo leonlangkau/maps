@@ -35,7 +35,7 @@ final class FuelTests: XCTestCase {
         let body = String(data: t.requests[0].body!, encoding: .utf8)!
         XCTAssertEqual(t.requests[0].method, "POST")
         XCTAssertTrue(body.contains("\"geometry\":\"abc123\""))
-        XCTAssertTrue(body.contains("\"fuel\":\"P95\""))
+        XCTAssertTrue(body.contains("\"fuel\":\"P98\""))
         XCTAssertEqual(result.stations.first?.price, 199.9)
     }
 
