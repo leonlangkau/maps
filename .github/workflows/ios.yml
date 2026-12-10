@@ -1,0 +1,80 @@
+name: iOS
+
+# Compiles the iPhone app and runs the RadarKit engine tests on a real Mac,
+# because nothing else in this repository can: it is written on Linux.
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios.yml', 'shared/**']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/ios.yml', 'shared/**']
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  radarkit:
+    name: RadarKit tests
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Toolchain
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcodebuild -version
+          swift --version
+      - name: swift test
+        working-directory: ios/RadarKit
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/radarkit.log" | xcbeautify --renderer github-actions
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radarkit-log
+          path: ${{ runner.temp }}/radarkit.log
+          if-no-files-found: ignore
+
+  app:
+    name: Build app
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Tools
+        run: |
+          brew install xcodegen
+          command -v xcbeautify || brew install xcbeautify
+          xcodebuild -version
+      - name: Generate project
+        working-directory: ios/App
+        run: xcodegen generate
+      - name: Build for the simulator
+        working-directory: ios/App
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project RadarAU.xcodeproj \
+            -scheme RadarAU \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$RUNNER_TEMP/build.log" | xcbeautify --renderer github-actions
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
