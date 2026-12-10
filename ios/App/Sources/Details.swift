@@ -272,7 +272,7 @@ struct StationView: View {
             FactRow(systemImage: "clock", text: hoursText)
             FactRow(
                 systemImage: "arrow.clockwise",
-                text: "Price updated \(FuelFormat.age(updatedAtMs: station.priceUpdatedAt, nowMs: .nowMs))"
+                text: "Price updated \(FuelFormat.age(updatedAtMs: station.priceUpdatedAt, nowMs: Date.nowMs))"
             )
             if station.available == false {
                 FactRow(systemImage: "exclamationmark.triangle.fill", text: "Reported as sold out", tint: RadarGlass.warning)

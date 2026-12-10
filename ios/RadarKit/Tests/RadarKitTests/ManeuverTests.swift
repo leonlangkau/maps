@@ -15,6 +15,8 @@ final class ManeuverTests: XCTestCase {
             ("Make a U-turn", .uTurn),
             ("Arrive at the destination", .arrive),
             ("The destination is on your left", .arrive),
+            // Apple ends some trips, airports among them, with this.
+            ("Prepare to park your car near Operations Rd", .arrive),
             ("Continue onto Hume Fwy", .straight),
             ("Head north on Collins St", .straight),
         ]
@@ -48,6 +50,32 @@ final class ManeuverTests: XCTestCase {
         ])
         XCTAssertEqual(steps.map(\.distanceM), [75, 230, 410])
         XCTAssertEqual(steps.map(\.modifier), ["right", "right", "arrive"])
+    }
+
+    /// A real Apple Maps drive, Richmond to St Kilda, as the probe in
+    /// ios/tools printed it. Each turn sits at the end of its step's line,
+    /// so every instruction keeps its own distance.
+    func testRealAppleDriveKeepsEachTurnWithItsDistance() {
+        let maneuvers = [
+            RouteSteps.Maneuver(instruction: "", distanceM: 0),
+            RouteSteps.Maneuver(instruction: "Turn right onto Swan St", distanceM: 380),
+            RouteSteps.Maneuver(instruction: "Turn left onto Punt Rd", distanceM: 1021),
+            RouteSteps.Maneuver(instruction: "Turn right onto Barkly St", distanceM: 3716),
+            RouteSteps.Maneuver(instruction: "Turn right onto Carlisle St", distanceM: 1051),
+            RouteSteps.Maneuver(instruction: "Turn left onto Irwell St", distanceM: 61),
+            RouteSteps.Maneuver(instruction: "Turn left onto Acland St", distanceM: 155),
+            RouteSteps.Maneuver(instruction: "Arrive at the destination", distanceM: 201),
+        ]
+        XCTAssertEqual(RouteSteps.detectConvention(maneuvers), .distanceBefore)
+        let steps = RouteSteps.approachSteps(maneuvers)
+        XCTAssertEqual(steps.count, 7)
+        XCTAssertEqual(steps.first?.instruction, "Turn right onto Swan St")
+        XCTAssertEqual(steps.first?.distanceM, 380)
+        XCTAssertEqual(steps[2].instruction, "Turn right onto Barkly St")
+        XCTAssertEqual(steps[2].distanceM, 3716)
+        XCTAssertEqual(steps.last?.instruction, "Arrive at the destination")
+        XCTAssertEqual(steps.last?.distanceM, 201)
+        XCTAssertEqual(steps.map(\.distanceM).reduce(0, +), 6585, accuracy: 0.5)
     }
 
     func testAppleStartStepWithWordsIsStillSkipped() {

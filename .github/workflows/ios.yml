@@ -40,13 +40,6 @@ jobs:
           name: radarkit-log
           path: ${{ runner.temp }}/radarkit.log
           if-no-files-found: ignore
-      # How Apple Maps lays out its steps, checked against the live service.
-      # Informational: the app detects the convention from the data anyway.
-      - name: Apple directions probe
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 5
-        run: swift ios/tools/directions-probe.swift
 
   app:
     name: Build app

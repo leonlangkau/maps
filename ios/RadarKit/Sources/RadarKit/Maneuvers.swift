@@ -24,7 +24,7 @@ public enum ManeuverKind: String, Sendable, CaseIterable {
         if text.contains("u-turn") || text.contains("u turn") { return .uTurn }
         if text.hasPrefix("arrive") || text.contains("destination is")
             || text.contains("your destination") || text.hasPrefix("the destination")
-            || text.hasPrefix("you have arrived") {
+            || text.hasPrefix("you have arrived") || text.hasPrefix("prepare to park") {
             return .arrive
         }
         if text.contains("roundabout") || text.contains("rotary") { return .roundabout }

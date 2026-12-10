@@ -4,7 +4,10 @@
 //
 //     swift ios/tools/directions-probe.swift
 //
-// Needs a Mac with network access. CI runs it on every push to ios/.
+// Needs a Mac with network access. In December 2026 it found 14 of 24 turns
+// at the end of their step's line and 5 at the start: Apple gives the
+// distance to drive before each instruction, which is what RouteSteps
+// expects from a route whose first step is empty.
 import Foundation
 import MapKit
 
