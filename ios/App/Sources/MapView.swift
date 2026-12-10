@@ -1,0 +1,436 @@
+import MapKit
+import RadarKit
+import SwiftUI
+import UIKit
+
+/// Everything the map draws, as plain values. SwiftUI hands the map a fresh
+/// copy whenever any of it changes, and the coordinator works out what moved.
+struct MapScene {
+    var fix: Fix?
+    var cameras: [Threat]
+    var camerasVersion: Int
+    var showCameras: Bool
+    var hazards: [Threat]
+    var routes: [TripRoute]
+    var highlightedRouteId: UUID?
+    var destination: Place?
+    var stations: [FuelStation]
+    var highlightedStationIds: Set<String>
+    var followsCar: Bool
+    var navigating: Bool
+    var overviewRequest: Int
+    var mapKind: MapKind
+    var showsTraffic: Bool
+    var drivingView3D: Bool
+    var topInset: CGFloat
+    var bottomInset: CGFloat
+}
+
+/// Apple Maps under the dashboard.
+///
+/// MKMapView rather than SwiftUI's Map: a few thousand cameras need real
+/// clustering and view reuse, and a driving camera that follows the GPS
+/// course (not the compass, which a car's steel and speakers throw off) needs
+/// per-fix control of the camera.
+struct DriveMap: UIViewRepresentable {
+    var scene: MapScene
+    var onSelectThreat: (Threat) -> Void
+    var onSelectStation: (FuelStation) -> Void
+    var onMovedByHand: () -> Void
+    var onLongPress: (CLLocationCoordinate2D) -> Void
+
+    func makeCoordinator() -> MapCoordinator {
+        MapCoordinator()
+    }
+
+    func makeUIView(context: Context) -> MKMapView {
+        let map = MKMapView(frame: .zero)
+        context.coordinator.attach(to: map)
+        return map
+    }
+
+    func updateUIView(_ map: MKMapView, context: Context) {
+        context.coordinator.callbacks = MapCoordinator.Callbacks(
+            threat: onSelectThreat,
+            station: onSelectStation,
+            moved: onMovedByHand,
+            longPress: onLongPress
+        )
+        context.coordinator.apply(scene, to: map)
+    }
+}
+
+@MainActor
+final class MapCoordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
+    struct Callbacks {
+        var threat: (Threat) -> Void = { _ in }
+        var station: (FuelStation) -> Void = { _ in }
+        var moved: () -> Void = {}
+        var longPress: (CLLocationCoordinate2D) -> Void = { _ in }
+    }
+
+    var callbacks = Callbacks()
+
+    private var cameraPins: [ThreatAnnotation] = []
+    private var camerasVersion = -1
+    private var camerasShown = true
+    private var hazardPins: [String: ThreatAnnotation] = [:]
+    private var stationPins: [String: StationAnnotation] = [:]
+    private var destinationPin: DestinationAnnotation?
+    private var routeKey = ""
+    private var configurationKey = ""
+    private let puck = PuckAnnotation()
+    private var puckShown = false
+    private var lastPuckFix: Date?
+    private var lastCameraFix: Date?
+    private var course = 0.0
+    private var followsCar = true
+    private var overviewRequest = 0
+    private var drivingView3D = true
+    private var navigating = false
+    private var placedInitially = false
+
+    func attach(to map: MKMapView) {
+        map.delegate = self
+        map.showsUserLocation = false
+        map.showsCompass = true
+        map.showsScale = false
+        map.isPitchEnabled = true
+        map.isRotateEnabled = true
+        map.register(ThreatAnnotationView.self, forAnnotationViewWithReuseIdentifier: ThreatAnnotationView.reuseId)
+        map.register(CameraClusterView.self,
+                     forAnnotationViewWithReuseIdentifier: MKMapViewDefaultClusterAnnotationViewReuseIdentifier)
+        map.register(StationAnnotationView.self, forAnnotationViewWithReuseIdentifier: StationAnnotationView.reuseId)
+        map.register(PuckView.self, forAnnotationViewWithReuseIdentifier: PuckView.reuseId)
+        map.register(MKMarkerAnnotationView.self, forAnnotationViewWithReuseIdentifier: "destination")
+
+        // Our own recognisers sit alongside the map's, purely to notice that
+        // a person moved the map, which is when following should stop.
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(movedByHand(_:)))
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(movedByHand(_:)))
+        let rotate = UIRotationGestureRecognizer(target: self, action: #selector(movedByHand(_:)))
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+        hold.minimumPressDuration = 0.6
+        for recognizer in [pan, pinch, rotate, hold] as [UIGestureRecognizer] {
+            recognizer.delegate = self
+            map.addGestureRecognizer(recognizer)
+        }
+
+        // Somewhere sensible until the first fix: the whole country.
+        map.setRegion(
+            MKCoordinateRegion(
+                center: CLLocationCoordinate2D(latitude: -28.5, longitude: 134.5),
+                span: MKCoordinateSpan(latitudeDelta: 38, longitudeDelta: 38)
+            ),
+            animated: false
+        )
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    @objc private func movedByHand(_ recognizer: UIGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        followsCar = false
+        callbacks.moved()
+    }
+
+    @objc private func held(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began, let map = recognizer.view as? MKMapView else { return }
+        let point = recognizer.location(in: map)
+        callbacks.longPress(map.convert(point, toCoordinateFrom: map))
+    }
+
+    // MARK: - Applying the scene
+
+    func apply(_ scene: MapScene, to map: MKMapView) {
+        map.layoutMargins = UIEdgeInsets(top: scene.topInset, left: 8, bottom: scene.bottomInset, right: 8)
+        applyConfiguration(scene, map)
+        applyCameras(scene, map)
+        applyHazards(scene, map)
+        applyStations(scene, map)
+        applyRoutes(scene, map)
+        applyDestination(scene, map)
+        applyPuck(scene, map)
+        applyCamera(scene, map)
+    }
+
+    private func applyConfiguration(_ scene: MapScene, _ map: MKMapView) {
+        let key = "\(scene.mapKind.rawValue)|\(scene.showsTraffic)"
+        guard key != configurationKey else { return }
+        configurationKey = key
+        let interesting = MKPointOfInterestFilter(including: [.gasStation, .evCharger, .parking, .restroom])
+        switch scene.mapKind {
+        case .standard:
+            let configuration = MKStandardMapConfiguration(elevationStyle: .realistic, emphasisStyle: .muted)
+            configuration.showsTraffic = scene.showsTraffic
+            configuration.pointOfInterestFilter = interesting
+            map.preferredConfiguration = configuration
+        case .hybrid:
+            let configuration = MKHybridMapConfiguration(elevationStyle: .realistic)
+            configuration.showsTraffic = scene.showsTraffic
+            configuration.pointOfInterestFilter = interesting
+            map.preferredConfiguration = configuration
+        }
+    }
+
+    private func applyCameras(_ scene: MapScene, _ map: MKMapView) {
+        guard scene.camerasVersion != camerasVersion || scene.showCameras != camerasShown else { return }
+        camerasVersion = scene.camerasVersion
+        camerasShown = scene.showCameras
+        map.removeAnnotations(cameraPins)
+        cameraPins = scene.showCameras ? scene.cameras.map { ThreatAnnotation($0) } : []
+        map.addAnnotations(cameraPins)
+    }
+
+    /// Live hazards and test cameras: few enough to compare by id each time.
+    private func applyHazards(_ scene: MapScene, _ map: MKMapView) {
+        let wanted = Set(scene.hazards.map(\.id))
+        let gone = hazardPins.filter { !wanted.contains($0.key) }
+        if !gone.isEmpty {
+            map.removeAnnotations(Array(gone.values))
+            for id in gone.keys { hazardPins[id] = nil }
+        }
+        let fresh = scene.hazards.filter { hazardPins[$0.id] == nil }.map { ThreatAnnotation($0) }
+        for pin in fresh { hazardPins[pin.threat.id] = pin }
+        if !fresh.isEmpty { map.addAnnotations(fresh) }
+    }
+
+    private func applyStations(_ scene: MapScene, _ map: MKMapView) {
+        func key(_ station: FuelStation) -> String {
+            "\(station.id)|\(station.fuel)|\(station.price)|\(scene.highlightedStationIds.contains(station.id))"
+        }
+        let wanted = Dictionary(scene.stations.map { (key($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let gone = stationPins.filter { wanted[$0.key] == nil }
+        if !gone.isEmpty {
+            map.removeAnnotations(Array(gone.values))
+            for id in gone.keys { stationPins[id] = nil }
+        }
+        var fresh: [StationAnnotation] = []
+        for (id, station) in wanted where stationPins[id] == nil {
+            let pin = StationAnnotation(station, highlighted: scene.highlightedStationIds.contains(station.id))
+            stationPins[id] = pin
+            fresh.append(pin)
+        }
+        if !fresh.isEmpty { map.addAnnotations(fresh) }
+    }
+
+    private func applyRoutes(_ scene: MapScene, _ map: MKMapView) {
+        let key = scene.routes.map(\.id.uuidString).joined(separator: ",")
+            + "|" + (scene.highlightedRouteId?.uuidString ?? "")
+        guard key != routeKey else { return }
+        routeKey = key
+        map.removeOverlays(map.overlays)
+
+        // Alternatives first, so the chosen route draws over them.
+        for route in scene.routes where route.id != scene.highlightedRouteId {
+            let coordinates = route.coordinates
+            let line = RouteLine(coordinates: coordinates, count: coordinates.count)
+            line.role = .alternate
+            map.addOverlay(line, level: .aboveRoads)
+        }
+        if let id = scene.highlightedRouteId, let route = scene.routes.first(where: { $0.id == id }) {
+            let coordinates = route.coordinates
+            let casing = RouteLine(coordinates: coordinates, count: coordinates.count)
+            casing.role = .casing
+            let main = RouteLine(coordinates: coordinates, count: coordinates.count)
+            main.role = .primary
+            map.addOverlay(casing, level: .aboveRoads)
+            map.addOverlay(main, level: .aboveRoads)
+        }
+    }
+
+    private func applyDestination(_ scene: MapScene, _ map: MKMapView) {
+        if let current = destinationPin, current.place.id == scene.destination?.id { return }
+        if let current = destinationPin {
+            map.removeAnnotation(current)
+            destinationPin = nil
+        }
+        if let place = scene.destination {
+            let pin = DestinationAnnotation(place)
+            destinationPin = pin
+            map.addAnnotation(pin)
+        }
+    }
+
+    private func applyPuck(_ scene: MapScene, _ map: MKMapView) {
+        guard let fix = scene.fix else {
+            if puckShown {
+                map.removeAnnotation(puck)
+                puckShown = false
+            }
+            return
+        }
+        if let heading = fix.courseDeg { course = heading }
+
+        if !puckShown {
+            puck.coordinate = fix.coordinate
+            map.addAnnotation(puck)
+            puckShown = true
+        } else if fix.timestamp != lastPuckFix {
+            let duration = Self.stepDuration(from: lastPuckFix, to: fix.timestamp)
+            let puck = self.puck
+            UIView.animate(withDuration: duration, delay: 0,
+                           options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]) {
+                puck.coordinate = fix.coordinate
+            }
+        }
+        lastPuckFix = fix.timestamp
+        rotatePuck(map)
+    }
+
+    private func rotatePuck(_ map: MKMapView) {
+        (map.view(for: puck) as? PuckView)?.setHeading(course - map.camera.heading)
+    }
+
+    private func applyCamera(_ scene: MapScene, _ map: MKMapView) {
+        let resumed = scene.followsCar && !followsCar
+        followsCar = scene.followsCar
+        navigating = scene.navigating
+        drivingView3D = scene.drivingView3D
+
+        if scene.overviewRequest != overviewRequest {
+            overviewRequest = scene.overviewRequest
+            showOverview(scene, map)
+            return
+        }
+        guard followsCar, let fix = scene.fix else { return }
+
+        let first = !placedInitially
+        guard fix.timestamp != lastCameraFix || resumed || first else { return }
+        let duration = first ? 0 : resumed ? 0.6 : Self.stepDuration(from: lastCameraFix, to: fix.timestamp)
+        lastCameraFix = fix.timestamp
+        placedInitially = true
+
+        let camera = followCamera(for: fix)
+        if duration == 0 {
+            map.camera = camera
+        } else {
+            UIView.animate(withDuration: duration, delay: 0,
+                           options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]) {
+                map.camera = camera
+            }
+        }
+    }
+
+    /// Course up and tilted, further out the faster the car goes, with the
+    /// car low on the screen and the road ahead filling the rest.
+    private func followCamera(for fix: Fix) -> MKMapCamera {
+        let speedKmh = fix.speed.kmh
+        let distance = min(max(450 + speedKmh * 13, 450), 2_400)
+        let heading = drivingView3D ? course : 0
+        let pitch: CGFloat = drivingView3D ? (navigating ? 60 : 48) : 0
+        let lookAhead = drivingView3D ? distance * 0.3 : 0
+        let centre = Geo.destination(lat: fix.lat, lon: fix.lon, bearingDeg: heading, distanceM: lookAhead)
+        return MKMapCamera(
+            lookingAtCenter: CLLocationCoordinate2D(latitude: centre.lat, longitude: centre.lon),
+            fromDistance: distance,
+            pitch: pitch,
+            heading: heading
+        )
+    }
+
+    /// The whole trip on screen, flat and north up.
+    private func showOverview(_ scene: MapScene, _ map: MKMapView) {
+        var rect = map.overlays.reduce(MKMapRect.null) { $0.union($1.boundingMapRect) }
+        var extras: [CLLocationCoordinate2D] = []
+        if let fix = scene.fix { extras.append(fix.coordinate) }
+        if let destination = scene.destination { extras.append(destination.coordinate) }
+        for coordinate in extras {
+            let point = MKMapPoint(coordinate)
+            rect = rect.union(MKMapRect(x: point.x, y: point.y, width: 1, height: 1))
+        }
+        guard !rect.isNull else { return }
+
+        if let flat = map.camera.copy() as? MKMapCamera {
+            flat.pitch = 0
+            flat.heading = 0
+            map.camera = flat
+        }
+        let padding = UIEdgeInsets(
+            top: scene.topInset + 40,
+            left: 40,
+            bottom: scene.bottomInset + 40,
+            right: 40
+        )
+        map.setVisibleMapRect(rect, edgePadding: padding, animated: true)
+    }
+
+    private static func stepDuration(from previous: Date?, to next: Date) -> TimeInterval {
+        guard let previous else { return 0.5 }
+        return min(max(next.timeIntervalSince(previous), 0.2), 1.2)
+    }
+
+    // MARK: - MKMapViewDelegate
+
+    func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+        switch annotation {
+        case is PuckAnnotation:
+            return mapView.dequeueReusableAnnotationView(withIdentifier: PuckView.reuseId, for: annotation)
+        case is ThreatAnnotation:
+            return mapView.dequeueReusableAnnotationView(withIdentifier: ThreatAnnotationView.reuseId, for: annotation)
+        case is MKClusterAnnotation:
+            return mapView.dequeueReusableAnnotationView(
+                withIdentifier: MKMapViewDefaultClusterAnnotationViewReuseIdentifier, for: annotation
+            )
+        case is StationAnnotation:
+            return mapView.dequeueReusableAnnotationView(withIdentifier: StationAnnotationView.reuseId, for: annotation)
+        case is DestinationAnnotation:
+            let view = mapView.dequeueReusableAnnotationView(withIdentifier: "destination", for: annotation)
+            if let marker = view as? MKMarkerAnnotationView {
+                marker.markerTintColor = UIColor(red: 0.89, green: 0.22, blue: 0.24, alpha: 1)
+                marker.glyphImage = UIImage(systemName: "flag.checkered")
+                marker.displayPriority = .required
+                marker.titleVisibility = .adaptive
+                marker.canShowCallout = false
+            }
+            return view
+        default:
+            return nil
+        }
+    }
+
+    func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+        guard let line = overlay as? RouteLine else { return MKOverlayRenderer(overlay: overlay) }
+        let renderer = MKPolylineRenderer(polyline: line)
+        renderer.lineCap = .round
+        renderer.lineJoin = .round
+        switch line.role {
+        case .casing:
+            renderer.strokeColor = UIColor(red: 0.04, green: 0.25, blue: 0.60, alpha: 1)
+            renderer.lineWidth = 12
+        case .primary:
+            renderer.strokeColor = UIColor(red: 0.29, green: 0.66, blue: 1.0, alpha: 1)
+            renderer.lineWidth = 7.5
+        case .alternate:
+            renderer.strokeColor = UIColor(white: 0.55, alpha: 0.9)
+            renderer.lineWidth = 7
+        }
+        return renderer
+    }
+
+    func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
+        guard let annotation = view.annotation else { return }
+        mapView.deselectAnnotation(annotation, animated: false)
+        switch annotation {
+        case let pin as ThreatAnnotation:
+            callbacks.threat(pin.threat)
+        case let pin as StationAnnotation:
+            callbacks.station(pin.station)
+        case let cluster as MKClusterAnnotation:
+            followsCar = false
+            callbacks.moved()
+            mapView.showAnnotations(cluster.memberAnnotations, animated: true)
+        default:
+            break
+        }
+    }
+
+    func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+        rotatePuck(mapView)
+    }
+}

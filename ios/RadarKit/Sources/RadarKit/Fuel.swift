@@ -50,14 +50,15 @@ public enum Avoid: String, CaseIterable, Codable, Sendable, Identifiable {
 }
 
 public enum NavApp: String, CaseIterable, Codable, Sendable, Identifiable {
-    case inApp = "IN_APP", waze = "WAZE", googleMaps = "GOOGLE_MAPS"
+    case inApp = "IN_APP", waze = "WAZE", googleMaps = "GOOGLE_MAPS", appleMaps = "APPLE_MAPS"
     public var id: String { rawValue }
 
     public var label: String {
         switch self {
-        case .inApp: return "Radar"
+        case .inApp: return "Radar AU"
         case .waze: return "Waze"
         case .googleMaps: return "Google Maps"
+        case .appleMaps: return "Apple Maps"
         }
     }
 }
@@ -81,6 +82,28 @@ public struct FuelSettings: Codable, Equatable, Sendable {
     public var navApp: NavApp = .waze
 
     public init() {}
+
+    /// Missing or unreadable fields keep their defaults, so adding a setting
+    /// in a later version never throws away the ones a driver already chose.
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func take<T: Decodable>(_ key: CodingKeys, _ type: T.Type) -> T? {
+            (try? c.decodeIfPresent(type, forKey: key)) ?? nil
+        }
+        fuel = take(.fuel, FuelType.self) ?? fuel
+        maxDetourKm = take(.maxDetourKm, Double.self) ?? maxDetourKm
+        fillLitres = take(.fillLitres, Double.self) ?? fillLitres
+        litresPer100km = take(.litresPer100km, Double.self) ?? litresPer100km
+        valuePerHour = take(.valuePerHour, Double.self) ?? valuePerHour
+        brands = take(.brands, [String].self) ?? brands
+        excludeBrands = take(.excludeBrands, [String].self) ?? excludeBrands
+        openNow = take(.openNow, Bool.self) ?? openNow
+        amenities = take(.amenities, [Amenity].self) ?? amenities
+        maxAgeHours = take(.maxAgeHours, Double.self) ?? maxAgeHours
+        avoid = take(.avoid, [Avoid].self) ?? avoid
+        navApp = take(.navApp, NavApp.self) ?? navApp
+    }
 }
 
 public struct FuelStation: Codable, Identifiable, Equatable, Sendable {
@@ -173,6 +196,11 @@ public enum NavHandoff {
 
     public static func waze(lat: Double, lon: Double) -> URL {
         URL(string: "https://waze.com/ul?ll=\(fmt(lat)),\(fmt(lon))&navigate=yes")!
+    }
+
+    /// Apple Maps takes one destination, like Waze.
+    public static func appleMaps(lat: Double, lon: Double) -> URL {
+        URL(string: "https://maps.apple.com/?daddr=\(fmt(lat)),\(fmt(lon))&dirflg=d")!
     }
 
     public static func googleMaps(
