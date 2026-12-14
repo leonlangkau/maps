@@ -140,3 +140,57 @@ jobs:
           echo "=== Crash reports"
           ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i radar | head -5 || true
           for f in $(ls -t ~/Library/Logs/DiagnosticReports/*RadarAU* 2>/dev/null | head -2); do head -120 "$f"; done
+
+  # An unsigned install file for a real iPhone. Sideloadly signs it with your
+  # own Apple ID as it installs it, so nothing secret is needed here, and no
+  # server address or token is baked in: type those into Settings on the
+  # phone. Download it from the run's Artifacts section.
+  ipa:
+    name: iPhone install file
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Tools
+        run: |
+          brew install xcodegen
+          command -v xcbeautify || brew install xcbeautify
+      - name: Generate project
+        working-directory: ios/App
+        run: xcodegen generate
+      - name: Build for iPhone
+        working-directory: ios/App
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project RadarAU.xcodeproj \
+            -scheme RadarAU \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            2>&1 | xcbeautify --renderer github-actions
+      - name: Package
+        run: |
+          app="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/RadarAU.app"
+          test -d "$app"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry RadarAU.ipa Payload
+          ls -la RadarAU.ipa
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :MinimumOSVersion' "$app/Info.plist"
+          lipo -info "$app/RadarAU"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RadarAU-iPhone
+          path: ${{ runner.temp }}/ipa/RadarAU.ipa
+          retention-days: 30
+          if-no-files-found: error
