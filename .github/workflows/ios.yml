@@ -138,6 +138,23 @@ jobs:
             echo "=== LOG $name"
             tail -40 "$RUNNER_TEMP/$name.log" 2>/dev/null || true
           }
+          # A run of shots a couple of seconds apart, for catching the
+          # moment a warning is on screen. Only with full_size.
+          burst() {
+            name=$1
+            shift
+            xcrun simctl terminate "$UDID" au.radar.app 2>/dev/null || true
+            xcrun simctl launch "$UDID" au.radar.app "$@"
+            sleep 16
+            for n in 1 2 3 4 5 6 7 8 9 10; do
+              xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/$name-$n.png"
+              sips -s format jpeg -s formatOptions 92 "$RUNNER_TEMP/$name-$n.png" --out "$RUNNER_TEMP/$name-$n.jpg" >/dev/null
+              echo "=== SHOT $name-$n BEGIN"
+              base64 -b 120 -i "$RUNNER_TEMP/$name-$n.jpg"
+              echo "=== SHOT $name-$n END"
+              sleep 1
+            done
+          }
           # The first launch after a fresh boot can take longer than the
           # wait, so warm the app up once. -demo never marks onboarding done.
           xcrun simctl launch "$UDID" au.radar.app -demo -demoStage settings
@@ -148,6 +165,7 @@ jobs:
           shoot search -demo -demoStage search
           shoot fuel -demo -demoStage fuel
           shoot settings -demo -demoStage settings
+          if [ -n "$FULL_SIZE" ]; then burst drive -demo -demoStage navigate; fi
           echo "=== Crash reports"
           ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i radar | head -5 || true
           for f in $(ls -t ~/Library/Logs/DiagnosticReports/*RadarAU* 2>/dev/null | head -2); do head -120 "$f"; done
