@@ -8,6 +8,11 @@ on:
   pull_request:
     paths: ['ios/**', '.github/workflows/ios.yml', 'shared/**']
   workflow_dispatch:
+    inputs:
+      full_size:
+        description: Print full-size, high-quality screenshots into the log (for mockups)
+        type: boolean
+        default: false
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -99,12 +104,14 @@ jobs:
           if-no-files-found: ignore
       # Launches the app in the simulator on each main screen, using the
       # built-in demo drive, and prints small JPEGs into the log so the
-      # screens can be looked at without downloading anything.
+      # screens can be looked at without downloading anything. Run the
+      # workflow by hand with full_size for sharp ones to make mockups from.
       - name: Screenshots
         continue-on-error: true
         timeout-minutes: 15
         env:
           UDID: ${{ steps.sim.outputs.udid }}
+          FULL_SIZE: ${{ inputs.full_size && '1' || '' }}
         run: |
           app="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/RadarAU.app"
           xcrun simctl boot "$UDID" || true
@@ -120,7 +127,11 @@ jobs:
             xcrun simctl launch --stderr="$RUNNER_TEMP/$name.log" "$UDID" au.radar.app "$@"
             sleep 30
             xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/$name.png"
-            sips -Z 1200 -s format jpeg -s formatOptions 60 "$RUNNER_TEMP/$name.png" --out "$RUNNER_TEMP/$name.jpg" >/dev/null
+            if [ -n "$FULL_SIZE" ]; then
+              sips -s format jpeg -s formatOptions 92 "$RUNNER_TEMP/$name.png" --out "$RUNNER_TEMP/$name.jpg" >/dev/null
+            else
+              sips -Z 1200 -s format jpeg -s formatOptions 60 "$RUNNER_TEMP/$name.png" --out "$RUNNER_TEMP/$name.jpg" >/dev/null
+            fi
             echo "=== SHOT $name BEGIN"
             base64 -b 120 -i "$RUNNER_TEMP/$name.jpg"
             echo "=== SHOT $name END"
