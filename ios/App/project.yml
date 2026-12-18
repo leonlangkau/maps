@@ -4,19 +4,12 @@ name: RadarAU
 options:
   bundleIdPrefix: au.radar
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "17.0"
   createIntermediateGroups: true
-  # Local.xcconfig is where your backend URL and token go. It is gitignored
-  # and optional: without it the app still builds, it just has no backend.
-  disabledValidations:
-    - missingConfigFiles
 
 packages:
   RadarKit:
     path: ../RadarKit
-  MapLibre:
-    url: https://github.com/maplibre/maplibre-gl-native-distribution
-    from: 6.5.0
 
 targets:
   RadarAU:
@@ -26,30 +19,37 @@ targets:
       - path: Sources
     dependencies:
       - package: RadarKit
-      - package: MapLibre
-        product: MapLibre
+    # Config.xcconfig is checked in and optionally pulls in Local.xcconfig,
+    # which is where your own backend URL and token go. Without it the app
+    # still builds and runs: navigation, search and the speedometer work, and
+    # cameras, hazards and fuel prices wait for a server.
     configFiles:
-      Debug: Local.xcconfig
-      Release: Local.xcconfig
+      Debug: Config.xcconfig
+      Release: Config.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: au.radar.app
-        MARKETING_VERSION: "0.1.0"
+        MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
-        SWIFT_VERSION: "5.9"
+        SWIFT_VERSION: "5.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
+        ENABLE_PREVIEWS: YES
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Radar AU
-        # Filled from Local.xcconfig at build time, so the token is baked into
-        # the app and works when launched from the home screen — scheme
-        # environment variables only apply when Xcode is the one launching.
+        # Filled from the xcconfig at build time, so the server works when the
+        # app is launched from the home screen. Both can also be changed in
+        # Settings on the phone.
         RadarBaseUrl: $(RADAR_BASE_URL)
         RadarAppToken: $(RADAR_APP_TOKEN)
-        UILaunchScreen: {}
+        ITSAppUsesNonExemptEncryption: false
+        UIApplicationSupportsIndirectInputEvents: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -57,11 +57,16 @@ targets:
         # Location is the whole point of the app, so the strings say plainly
         # what it is for. Vague purpose strings get apps rejected.
         NSLocationWhenInUseUsageDescription: >-
-          Radar AU needs your location to warn you about speed cameras and
-          hazards on the road ahead of you.
+          Radar AU uses your location to warn you about speed cameras and
+          hazards ahead, to show your speed, and to give turn-by-turn
+          directions. It keeps working with the screen off or while you use
+          Waze or Google Maps.
         NSLocationAlwaysAndWhenInUseUsageDescription: >-
-          Radar AU needs your location while driving, including when your screen
-          is off, so it can keep warning you about cameras and hazards ahead.
+          Radar AU uses your location while you drive, including with the
+          screen off, so it can keep warning you about cameras and hazards
+          ahead.
+        # Location keeps warnings coming in the background; audio lets them be
+        # spoken over music or another navigation app.
         UIBackgroundModes:
           - location
           - audio

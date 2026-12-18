@@ -1,0 +1,10 @@
+// Shared build settings for the iPhone app.
+//
+// Your own backend goes in Local.xcconfig next to this file (gitignored).
+// Copy Local.xcconfig.example to start one. Leaving it out is fine: the app
+// builds and runs, and the server can be set later in Settings on the phone.
+
+RADAR_BASE_URL =
+RADAR_APP_TOKEN =
+
+#include? "Local.xcconfig"

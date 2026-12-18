@@ -66,6 +66,35 @@ final class FuelTests: XCTestCase {
         XCTAssertEqual(Polyline.decode(Polyline.encode(pts)).count, 3)
     }
 
+    func testAppleMapsLink() {
+        XCTAssertEqual(
+            NavHandoff.appleMaps(lat: -37.8, lon: 145.03).absoluteString,
+            "https://maps.apple.com/?daddr=-37.800000,145.030000&dirflg=d"
+        )
+    }
+
+    func testSavedFuelSettingsSurviveNewAndBadFields() throws {
+        let partial = try JSONDecoder().decode(
+            FuelSettings.self,
+            from: Data(#"{"fuel":"P95","maxDetourKm":5,"someFutureSetting":true}"#.utf8)
+        )
+        XCTAssertEqual(partial.fuel, .p95)
+        XCTAssertEqual(partial.maxDetourKm, 5)
+        XCTAssertEqual(partial.fillLitres, 50, "missing fields keep their defaults")
+        XCTAssertEqual(partial.navApp, .waze)
+
+        let bad = try JSONDecoder().decode(FuelSettings.self, from: Data(#"{"fuel":"BOGUS","navApp":"APPLE_MAPS"}"#.utf8))
+        XCTAssertEqual(bad.fuel, .p98, "an unknown fuel falls back to the default")
+        XCTAssertEqual(bad.navApp, .appleMaps)
+
+        var custom = FuelSettings()
+        custom.fuel = .dsl
+        custom.amenities = [.toilets, .food]
+        custom.avoid = [.tolls]
+        let roundTrip = try JSONDecoder().decode(FuelSettings.self, from: JSONEncoder().encode(custom))
+        XCTAssertEqual(roundTrip, custom)
+    }
+
     func testFormatting() {
         XCTAssertEqual(FuelFormat.savings(2.4), "Saves $2.40")
         XCTAssertEqual(FuelFormat.savings(-1.1), "$1.10 dearer")
